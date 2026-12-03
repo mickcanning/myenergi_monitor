@@ -445,3 +445,18 @@ table.schedule { max-width:36rem; }
 .ab-table summary { cursor:pointer; color:var(--ink2); }
 .ab-link { margin:1rem 0 0; }
 tr.on td { background:var(--line); }
+
+/* Battery state of charge on the Energy tab: the Overview's charge-ring blue, with the reserve dashed. */
+.energy-chart, .battery-card { --soc:#2f3fb8; }
+:root[data-theme="dark"] .energy-chart, :root[data-theme="dark"] .battery-card { --soc:#8f9cf7; }
+.eplot.soc { height:110px; }
+.eplot .soc-line { fill:none; stroke:var(--soc); stroke-width:2; vector-effect:non-scaling-stroke; stroke-linejoin:round; }
+.eplot .soc-band { fill:var(--soc); fill-opacity:.35; stroke:var(--soc); stroke-width:1; vector-effect:non-scaling-stroke; stroke-linejoin:round; }
+.eplot .reserve-line { stroke:var(--ink2); stroke-width:1; stroke-dasharray:4 3; vector-effect:non-scaling-stroke; }
+.eplot .soc-end { position:absolute; width:9px; height:9px; margin:-4.5px 0 0 -4.5px; border-radius:50%; background:var(--soc); box-shadow:0 0 0 2px var(--card); }
+.energy-chart .legend i.soc-key { background:var(--soc); height:2px; width:14px; border-radius:1px; vertical-align:3px; }
+.energy-chart .legend i.reserve-key { background:none; border-top:1px dashed var(--ink2); height:0; width:14px; border-radius:0; vertical-align:3px; }
+.energy-chart .row-soc i { background:var(--soc); border-radius:50%; }
+.battery-card .run { margin:.45rem 0 0; }
+.battery-card .runs { margin-top:.5rem; font-size:.9em; }
+.battery-card .runs summary { cursor:pointer; color:var(--ink2); }

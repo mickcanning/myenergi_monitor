@@ -168,6 +168,12 @@ def create_app(test_config=None):
         except (ZoneInfoNotFoundError, ValueError):
             return ZoneInfo("UTC")
 
+    def battery_capacity():
+        rec_ = app.extensions.get("recorder")
+        cur = rec_ and rec_.huawei_now
+        fs = app.extensions.get("fusionsolar")
+        return (cur and cur[1].get("capacity_kwh")) or (fs and fs.capacity_kwh) or app.config.get("BATTERY_KWH")
+
     def battery_now():
         """FusionSolar's newest 5-minute reading if it's under 20 minutes old (the recorder stores one every 5
         minutes; else the recorder's last current reading), or None: {soc %, solar W, age s, capacity kWh,
@@ -175,9 +181,7 @@ def create_app(test_config=None):
         now = app.config.get("NOW") or time.time()
         rec_ = app.extensions.get("recorder")
         cur = rec_ and rec_.huawei_now
-        fs = app.extensions.get("fusionsolar")
-        extra = {"capacity": (cur and cur[1].get("capacity_kwh")) or (fs and fs.capacity_kwh)
-                 or app.config.get("BATTERY_KWH"), "reserve": app.config.get("BATTERY_RESERVE", 20)}
+        extra = {"capacity": battery_capacity(), "reserve": app.config.get("BATTERY_RESERVE", 20)}
         row = store.latest_huawei()
         if row and now - row[0] < 1200:
             out = {"soc": row[1], "solar": row[3], "age": max(0, now - row[0])}
@@ -327,11 +331,18 @@ def create_app(test_config=None):
             day = today
         s = energy.summarise(store, period, day, tz, now_ts)
         energy.add_costs(s, tariffs.load(store), lambda t, b: tariffs.costs(store, t, b, now_ts, tz))
+        energy.add_battery(s, store, app.config.get("BATTERY_RESERVE", 20), battery_capacity(), now_ts)
+        bnow = battery_now() if s.get("battery") and s["in_progress"] else None
+        if bnow and s["battery"].get("current") and bnow.get("avg_w") is not None and bnow["avg_w"] < 0:
+            left = flow.battery_runtime(bnow["soc"], -bnow["avg_w"], bnow["avg_w"], bnow["n"], bnow["capacity"],
+                                        bnow["reserve"])
+            s["battery"]["left"] = flow.fmt_hours(left[0]) if left else None
         nav = {"prev": energy.shift(period, day, -1).isoformat(), "next": energy.shift(period, day, 1).isoformat(),
                "today": today.isoformat(), "has_next": not s["in_progress"] and not s["future"],
                "is_now": s["in_progress"]}
         return render_template("energy.html", s=s, ch=energy.chart(s), nav=nav, day=day.isoformat(),
-                               tz_name=app.config["TIMEZONE"], periods=energy.PERIODS, money=tariffs.money)
+                               tz_name=app.config["TIMEZONE"], periods=energy.PERIODS, money=tariffs.money,
+                               fmt_hours=flow.fmt_hours, at=lambda ts: datetime.fromtimestamp(ts, tz))
 
     @app.get("/car")
     def car_page():

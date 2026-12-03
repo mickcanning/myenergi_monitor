@@ -343,6 +343,8 @@ def chart(s):
     last = pts[-1] if len(pts) > 1 else None
     return {"line": line, "area": area, "band": band, "bars": bars, "xlabels": xlabels, "n": n,
             "layers": layers, "use_ticks": ticks(use_max, use_step), "tank": tank_chart, "rooms": rooms_chart,
+            "battery": soc_chart(s["battery"]["points"], s["lo"], s["hi"], float(s["battery"]["reserve"]))
+            if s.get("battery") else None,
             "cost_bars": cost_bars, "cost_ticks": cost_ticks, "cost_rates": cost_rates,
             "cum_ticks": ticks(cum_max, cum_step), "bar_ticks": ticks(bar_max, bar_step),
             "imp_bars": imp_bars, "imp_ticks": ticks(imp_max, imp_step),
@@ -354,6 +356,9 @@ def chart(s):
                                                            ("imp", "exp", "imp_home", "imp_batt", "imp_eddi", "imp_zappi", "imp_unattr")],
                        "e": None if r["err"] is None else round(r["err"], 3),
                        "t": r.get("tank"), "rm": r.get("rooms"),
+                       "b": None if not r.get("batt") else
+                       [round(r["batt"][k], 3 if k in ("charged", "discharged") else 0)
+                        for k in ("first", "last", "min", "max", "charged", "discharged")],
                        "$": None if r.get("cost") is None else round(r["cost"], 4),
                        "$r": None if not r.get("cost_by_rate") else
                        [[n, round(k, 3), round(v, 4)] for n, (k, v) in r["cost_by_rate"].items()],
@@ -430,3 +435,133 @@ def add_costs(s, tariff, cost_fn):
             by_rate[name] = (tk + k, tv + v)
     s["cost"] = {"total": total, "currency": tariff.get("currency", ""),
                  "by_rate": sorted(by_rate.items(), key=lambda kv: -kv[1][1])}
+
+
+# -- battery (Huawei, via FusionSolar's 5-minute readings) -----------------------------------------------------
+SLOT_S = 300                  # one FusionSolar reading covers 5 minutes
+RUN_MIN_RISE = 10             # a run down to reserve needs the battery to have been at least this far above it
+RUN_LOOKBACK_S = 3 * 86400    # look this far before the period for the charge a run started from
+RUN_GAP_S = 3600              # readings missing for longer than this within a run are flagged
+
+
+def battery_runs(points, reserve):
+    """How long the battery lasted each time it ran down to its reserve. points: [(ts, soc %, battery W)] oldest
+    first. A run starts at the last moment the battery was at its highest since it last reached the reserve
+    (usually the end of a charge, or when it stops sitting full) and ends when it first gets back down to the
+    reserve. Top-ups from solar along the way count within the run. Returns (finished runs, the run in
+    progress at the end or None); each {start, start_soc, end, end_soc, used_kwh, charged_kwh, gap}."""
+    runs, peak, prev_t = [], None, None
+    used = charged = 0.0
+    gap = False
+    for ts, soc, w in points:
+        if soc is None:
+            continue
+        if peak is None or soc >= peak[1]:
+            peak = (ts, soc)
+            used = charged = 0.0
+            gap = False
+        else:
+            if w is not None:
+                kwh = abs(w) * SLOT_S / 3.6e6
+                used, charged = (used + kwh, charged) if w < 0 else (used, charged + kwh)
+            if prev_t is not None and ts - prev_t > RUN_GAP_S:
+                gap = True
+        prev_t = ts
+        if soc <= reserve + 1 and peak[1] >= reserve + RUN_MIN_RISE:
+            runs.append({"start": peak[0], "start_soc": peak[1], "end": ts, "end_soc": soc, "used_kwh": used,
+                         "charged_kwh": charged, "gap": gap})
+            peak, used, charged, gap = (ts, soc), 0.0, 0.0, False
+    current = None
+    if peak and points and peak[1] >= reserve + RUN_MIN_RISE:
+        last = next(((ts, soc) for ts, soc, _ in reversed(points) if soc is not None), None)
+        if last and last[1] < peak[1] - 2:
+            current = {"start": peak[0], "start_soc": peak[1], "end": last[0], "end_soc": last[1],
+                       "used_kwh": used, "charged_kwh": charged, "gap": gap}
+    return runs, current
+
+
+def add_battery(s, store, reserve, capacity_kwh, now_ts):
+    """Add the battery's state of charge and use to a summarise() result, from FusionSolar's readings: per-slot
+    state of charge and energy in/out, totals, and how long it lasted each time it ran down to its reserve."""
+    lo, hi = s["lo"], s["hi"]
+    rows = store.huawei(lo - RUN_LOOKBACK_S, min(hi, now_ts + 1))
+    pts = [(t, soc, w) for t, soc, w, _ in rows]
+    in_period = [p for p in pts if lo <= p[0] < hi]
+    if not any(p[1] is not None for p in in_period):
+        s["battery"] = None
+        return s
+    for r in s["rows"]:
+        sel = [p for p in in_period if r["start"] <= p[0] < r["end"]]
+        socs = [p[1] for p in sel if p[1] is not None]
+        ch = sum(p[2] for p in sel if p[2] and p[2] > 0) * SLOT_S / 3.6e6
+        dis = sum(-p[2] for p in sel if p[2] and p[2] < 0) * SLOT_S / 3.6e6
+        r["batt"] = {"first": socs[0], "last": socs[-1], "min": min(socs), "max": max(socs),
+                     "charged": ch, "discharged": dis} if socs else None
+    runs, current = battery_runs(pts, reserve)
+    runs = [r for r in runs if lo <= r["end"] < hi]
+    if not s["in_progress"]:
+        current = None
+    for r in runs + ([current] if current else []):
+        r["hours"] = (r["end"] - r["start"]) / 3600
+        r["avg_w"] = r["used_kwh"] * 1000 / r["hours"] if r["hours"] > 0 else None
+    charged = sum(r["batt"]["charged"] for r in s["rows"] if r.get("batt"))
+    discharged = sum(r["batt"]["discharged"] for r in s["rows"] if r.get("batt"))
+    socs = [p[1] for p in in_period if p[1] is not None]
+    hours = [r["hours"] for r in runs if not r["gap"]]
+    s["battery"] = {
+        "points": [(t, soc) for t, soc, _ in in_period if soc is not None],
+        "reserve": f"{reserve:g}", "capacity": capacity_kwh, "charged": charged, "discharged": discharged,
+        "cycles": discharged / capacity_kwh if capacity_kwh else None,
+        "min": min(socs), "max": max(socs), "now": socs[-1] if s["in_progress"] else None,
+        "runs": runs, "current": current,
+        "avg_hours": sum(hours) / len(hours) if hours else None,
+        "min_hours": min(hours) if hours else None, "max_hours": max(hours) if hours else None,
+        "days_at_reserve": len({datetime.fromtimestamp(r["end"]).date() for r in runs}),
+    }
+    return s
+
+
+def soc_chart(points, lo_t, hi_t, reserve):
+    """State of charge on a fixed 0-100% axis in a 1000 x 100 viewBox. Short periods draw a line (5-minute
+    readings averaged into at most ~500 points); when each point would cover more than 3 hours (the year view)
+    it draws the range between the lowest and highest charge instead, so the daily swings stay visible."""
+    if not points:
+        return None
+    width = max(SLOT_S, (hi_t - lo_t) / 500)
+    band = width > 3 * 3600
+    if band:
+        width = 86400
+    bins = {}
+    for ts, v in points:
+        bins.setdefault(int((ts - lo_t) // width), []).append((ts, v))
+
+    def x(t):
+        return round((t - lo_t) / (hi_t - lo_t) * 1000, 1)
+
+    def y(v):
+        return round(100 - v, 2)
+
+    segs, cur, prev = [], [], None
+    for k in sorted(bins):
+        b = bins[k]
+        if prev is not None and k - prev > max(1, 1800 // width):
+            segs.append(cur)
+            cur = []
+        if band:
+            cur.append((lo_t + (k + 0.5) * width, min(v for _, v in b), max(v for _, v in b)))
+        else:
+            cur.append((sum(t for t, _ in b) / len(b), sum(v for _, v in b) / len(b)))
+        prev = k
+    segs.append(cur)
+    segs = [sg for sg in segs if sg]
+    if band:
+        shapes = [" ".join(f"{x(t)},{y(hi)}" for t, _, hi in sg) + " " +
+                  " ".join(f"{x(t)},{y(lo)}" for t, lo, _ in reversed(sg)) for sg in segs]
+        lines = []
+    else:
+        shapes = []
+        lines = [" ".join(f"{x(t)},{y(v)}" for t, v in sg) for sg in segs]
+    last_t, last_v = points[-1]
+    return {"lines": lines, "bands": shapes, "band": band, "reserve_y": y(reserve), "reserve": f"{reserve:g}",
+            "last": {"x": round((last_t - lo_t) / (hi_t - lo_t) * 100, 2), "y": y(last_v), "v": last_v},
+            "ticks": [{"y": y(v), "text": f"{v}%"} for v in (25, 50, 75, 100)]}

@@ -1,5 +1,6 @@
 """Run with:  python -m pytest -q   (or: python tests/test_app.py)"""
 import io
+import time
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -975,6 +976,57 @@ def test_ab_test_pages(tmp_path):
     assert st.ab_tests() == []
 
 
+def test_battery_runs_and_energy_panel(tmp_path):
+    import energy
+    t0 = 1795000000 // 86400 * 86400
+    # charges to 100% by 05:00, sits full until 14:00, a solar top-up at 16:00, reaches 20% at 22:00 and stays
+    pts, soc = [], 40.0
+    for t in range(t0, t0 + 2 * 86400, 300):
+        h = (t - t0) % 86400 / 3600
+        if 2 <= h < 5:
+            w = 3000.0
+        elif 5 <= h < 14:
+            w = 0.0
+        elif 16 <= h < 16.5:
+            w = 500.0
+        else:
+            w = -1000.0
+        if (w > 0 and soc >= 100) or (w < 0 and soc <= 20):
+            w = 0.0
+        soc = max(20.0, min(100.0, soc + w * 300 / 3.6e6 / 10 * 100))
+        pts.append((t, round(soc, 1), w))
+    runs, cur = energy.battery_runs(pts, 20)
+    assert len(runs) == 3                        # day 1 from 40% (the start), then each evening
+    r = runs[1]
+    assert r["start_soc"] == 100 and (r["start"] - t0) % 86400 == 14 * 3600 - 300   # the last moment at 100%
+    assert r["end_soc"] <= 21 and r["charged_kwh"] > 0.2 and 7.5 < r["used_kwh"] < 8.5
+    assert cur is None
+    # a run in progress at the end
+    _, cur = energy.battery_runs(pts[:int((86400 + 18 * 3600) / 300)], 20)
+    assert cur and cur["start_soc"] == 100 and cur["end_soc"] < 100
+    # a gap of over an hour within a run is flagged
+    gappy = [p for p in pts if not (t0 + 86400 + 15 * 3600 <= p[0] < t0 + 86400 + 17 * 3600)]
+    assert energy.battery_runs(gappy, 20)[0][2]["gap"]
+
+    a = make_recorded_app(tmp_path, hours=6, step=60)
+    st = a.extensions["store"]
+    st.save_huawei_day("x", [(t, soc, w, 0) for t, soc, w in pts], complete=True)
+    a.config["NOW"] = t0 + 2 * 86400 - 60
+    a.config["TIMEZONE"] = "UTC"
+    c = a.test_client()
+    day = time.strftime("%Y-%m-%d", time.gmtime(t0 + 86400))
+    html = c.get(f"/energy?period=day&date={day}").get_data(as_text=True)
+    assert "Battery charge" in html and 'class="soc-line"' in html and "Reserve 20%" in html
+    assert "100% at 13:55 → 20% at" in html and "lasted <b>" in html
+    html = c.get(f"/energy?period=week&date={day}").get_data(as_text=True)
+    assert "Ran down to its 20% reserve" in html and "Each time it ran down" in html
+    html = c.get(f"/energy?period=year&date={day}").get_data(as_text=True)
+    assert 'class="soc-band"' in html and "daily lowest to highest" in html
+    # no FusionSolar readings: no battery panel
+    html = c.get("/energy?period=day&date=2020-01-01").get_data(as_text=True)
+    assert "Battery charge" not in html
+
+
 def test_signal_page_and_change_log(tmp_path):
     a = make_recorded_app(tmp_path, hours=6, step=60)
     a.config["NOW"] = 1795000000 + 3 * 3600
@@ -1377,7 +1429,7 @@ if __name__ == "__main__":
                test_flow_recording_and_backfill, test_energy_page, test_estimate_combines_measured_and_sampled,
                test_history_sync, test_estimate_overnight_battery_charging, test_minutes_table_upgrade,
                test_quiet_solar_harvi_counts_as_zero, test_harvi_signal_metrics, test_signal_matched_hours_huawei_states_and_heatmap,
-               test_ab_test_analysis, test_ab_test_pages, test_signal_page_and_change_log,
+               test_ab_test_analysis, test_ab_test_pages, test_battery_runs_and_energy_panel, test_signal_page_and_change_log,
                test_tank_temp_only_shown_once_it_changes, test_ember_tank_temperature,
                test_quick_ranges_merge_into_all_data, test_tariff_costs_and_pages,
                test_device_import_split_between_hot_water_and_car, test_car_charging_sessions_and_costs,

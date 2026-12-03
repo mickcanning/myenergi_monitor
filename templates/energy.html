@@ -78,10 +78,54 @@
 </section>
 {% endif %}
 
-{% if s.total == 0 and s.coverage == 0 %}
+{% set bt = s.battery %}
+{% if bt %}
+<section class="import-card battery-card" aria-label="Battery">
+  <div class="import-head">
+    <span><span class="stat-label">Battery{% if bt.now is not none %} now{% endif %}</span>
+      <b class="import-total">{% if bt.now is not none %}{{ '%.0f' % bt.now }}<small>%</small>{% else %}{{ '%.0f' % bt.min }}–{{ '%.0f' % bt.max }}<small>%</small>{% endif %}</b></span>
+    <span class="muted">Charged <b>{{ '%.1f' % bt.charged }} kWh</b> · used <b>{{ '%.1f' % bt.discharged }} kWh</b>{% if bt.cycles is not none and s.period != 'day' %} (about {{ '%.1f' % bt.cycles }} full cycle{{ 's' if '%.1f' % bt.cycles != '1.0' }}){% endif %}{% if bt.now is not none %} · {{ '%.0f' % bt.min }}–{{ '%.0f' % bt.max }}% this {{ s.period }}{% endif %}</span>
+  </div>
+  {% set rs = bt.runs %}
+  {% if s.period == 'day' %}
+    {% for r in rs %}
+    <p class="run">{{ '%.0f' % r.start_soc }}% at {{ at(r.start).strftime('%H:%M' if at(r.start).date() == s.start else '%a %H:%M') }} → {{ bt.reserve }}% at {{ at(r.end).strftime('%H:%M') }}:
+      lasted <b>{{ fmt_hours(r.end - r.start) }}</b>, using {{ '%.1f' % r.used_kwh }} kWh{% if r.avg_w %} (about {{ '%.1f' % (r.avg_w / 1000) }} kW on average){% endif %}{% if r.gap %} <span class="muted">(some readings missing)</span>{% endif %}</p>
+    {% endfor %}
+  {% elif rs %}
+    <p class="run">Ran down to its {{ bt.reserve }}% reserve <b>{{ rs | length }}</b> time{{ 's' if rs | length != 1 }}.
+      {% if bt.avg_hours is not none %}From its last charge it lasted <b>{{ fmt_hours(bt.avg_hours * 3600) }}</b> on average
+      {% if rs | length > 1 %}(shortest {{ fmt_hours(bt.min_hours * 3600) }}, longest {{ fmt_hours(bt.max_hours * 3600) }}){% endif %}.{% endif %}</p>
+  {% endif %}
+  {% if bt.current %}{% set r = bt.current %}
+    <p class="run">Since {{ '%.0f' % r.start_soc }}% at {{ at(r.start).strftime('%H:%M' if at(r.start).date() == at(r.end).date() else '%a %H:%M') }}: {{ fmt_hours(r.end - r.start) }} so far, {{ '%.0f' % r.end_soc }}% left{% if bt.left %}, about <b>{{ bt.left }}</b> to {{ bt.reserve }}% at the current rate{% endif %}.</p>
+  {% elif not rs %}
+    <p class="run muted">Didn't run down to its {{ bt.reserve }}% reserve {{ ('today' if s.in_progress else 'that day') if s.period == 'day' else ('this ' if s.in_progress else 'that ') ~ s.period }}.</p>
+  {% endif %}
+  {% if rs and s.period != 'day' %}
+  <details class="runs"><summary>Each time it ran down</summary>
+    <div class="table-scroll"><table>
+      <thead><tr><th>From</th><th>To {{ bt.reserve }}%</th><th class="num">Lasted</th><th class="num">Used</th><th class="num">Average</th></tr></thead>
+      <tbody>{% for r in rs %}<tr><td>{{ '%.0f' % r.start_soc }}% · {{ at(r.start).strftime('%a %-d %b %H:%M') }}</td>
+        <td>{{ at(r.end).strftime('%a %-d %b %H:%M') }}</td><td class="num">{{ fmt_hours(r.end - r.start) }}{% if r.gap %}*{% endif %}</td>
+        <td class="num">{{ '%.1f' % r.used_kwh }} kWh</td><td class="num">{{ '%.1f kW' % (r.avg_w / 1000) if r.avg_w else '–' }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% if rs | selectattr('gap') | list %}<p class="muted small-note">* Some readings missing, so not in the average.</p>{% endif %}
+  </details>
+  {% endif %}
+  <p class="muted small-note">From the battery's own readings in FusionSolar, every 5 minutes. "Lasted" runs from the
+    last time the battery was at its fullest until it reached its {{ bt.reserve }}% reserve; solar top-ups along the
+    way count within it.</p>
+</section>
+{% endif %}
+
+{% set has_energy = not (s.total == 0 and s.coverage == 0) %}
+{% if not has_energy and not s.battery %}
 <p class="muted">No readings were recorded in this period.</p>
 {% else %}
+{% if not has_energy %}<p class="muted">No home energy readings were recorded in this period, but the battery's own readings are below.</p>{% endif %}
 <figure class="energy-chart" data-hover='{{ ch.hover | tojson }}'>
+  {% if has_energy %}
   <div class="panel-title">Energy usage <span class="muted">kWh per {{ s.bucket_word }}</span>
     <span class="legend">{% for l in ch.layers %}<span><i class="use-{{ l.key }}"></i>{{ l.label }} {{ '%.1f' % l.total }}</span>{% endfor %}</span>
   </div>
@@ -134,6 +178,25 @@
     <div class="band" hidden></div>
   </div>
   {% endif %}
+  {% endif %}
+  {% if ch.battery %}{% set bc = ch.battery %}
+  <div class="panel-title">Battery charge <span class="muted">% · {{ 'daily lowest to highest' if bc.band else 'from FusionSolar' }}</span>
+    <span class="legend"><span><i class="soc-key"></i>Charge</span><span><i class="reserve-key"></i>Reserve {{ bc.reserve }}%</span></span>
+  </div>
+  <div class="eplot soc">
+    {% for tk in bc.ticks %}<span class="ytick" style="top:{{ tk.y }}%">{{ tk.text }}</span>{% endfor %}
+    <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+      {% for tk in bc.ticks %}<line class="grid" x1="0" x2="1000" y1="{{ tk.y }}" y2="{{ tk.y }}"/>{% endfor %}
+      <line class="reserve-line" x1="0" x2="1000" y1="{{ bc.reserve_y }}" y2="{{ bc.reserve_y }}"/>
+      {% for sh in bc.bands %}<polygon class="soc-band" points="{{ sh }}"/>{% endfor %}
+      {% for sg in bc.lines %}<polyline class="soc-line" points="{{ sg }}"/>{% endfor %}
+      <line class="axis" x1="0" x2="1000" y1="100" y2="100"/>
+    </svg>
+    {% if not bc.band %}<i class="soc-end" style="left:{{ bc.last.x }}%; top:{{ bc.last.y }}%"></i>
+    <span class="cum-label" style="{{ 'right:' ~ (100 - bc.last.x) ~ '%' if bc.last.x > 50 else 'left:' ~ bc.last.x ~ '%' }}; top:{{ bc.last.y }}%">{{ '%.0f' % bc.last.v }}%</span>{% endif %}
+    <div class="band" hidden></div>
+  </div>
+  {% endif %}
   {% if ch.tank %}
   <div class="panel-title">Hot water tank <span class="muted">°C · from the heating system's probe</span></div>
   <div class="eplot tank">
@@ -166,14 +229,15 @@
   <div class="xaxis">{% for l in ch.xlabels %}<span {% if l.minor %}class="minor" {% endif %}style="left:{{ l.x }}%">{{ l.text }}</span>{% endfor %}</div>
   <div class="tip" hidden></div>
   <figcaption class="muted">
-    Best estimate of home use: grid import and export, hot water and car come from the hub's own
+    {% if has_energy %}Best estimate of home use: grid import and export, hot water and car come from the hub's own
     minute-by-minute measurements; solar &amp; battery comes from our 15-second samples, with gaps filled by
     interpolation. The shading and whiskers show an approximate 95% range for the sampled part.
-    {% if ch.partial %}Paler bars have data for only part of the time.{% endif %}
+    {% if ch.partial %}Paler bars have data for only part of the time.{% endif %}{% endif %}
     Times are {{ tz_name }}.
   </figcaption>
 </figure>
 
+{% if has_energy %}
 <details class="panel energy-table">
   <summary>Show as a table</summary>
   <div class="table-scroll"><table>
@@ -189,6 +253,7 @@
   </table></div>
   <p class="muted">Totals: estimated {{ '%.2f' % s.total }} kWh (± {{ '%.2f' % s.total_err }}), sampled only {{ '%.2f' % s.total_sampled }} kWh.</p>
 </details>
+{% endif %}
 {% endif %}
 {% endif %}
 
@@ -215,6 +280,9 @@
           `<div class="row-use-${u.key}"><i></i>${u.label} <b>${fmt(d.u[j])}</b>` +
           (j === 0 && d.e >= 0.005 ? ` <span class="muted">± ${d.e.toFixed(2)}</span>` : "") + `</div>` : "").join("") +
         (d.rm ? Object.entries(d.rm).map(([n, v], j) => `<div class="row-room${j}"><i></i>${n.replace(/[<>&]/g, "")} <b>${v.toFixed(1)} °C</b></div>`).join("") : "") +
+        (d.b ? `<div class="row-soc"><i></i>Battery <b>${d.b[0] === d.b[1] ? d.b[1] + "%" : d.b[0] + "% → " + d.b[1] + "%"}</b>` +
+          (period !== "day" && (d.b[2] !== d.b[0] && d.b[2] !== d.b[1]) ? ` <span class="muted">low ${d.b[2]}%</span>` : "") +
+          (d.b[4] >= 0.005 || d.b[5] >= 0.005 ? ` <span class="muted">${d.b[4] >= 0.005 ? "+" + fmt(d.b[4]) : ""}${d.b[4] >= 0.005 && d.b[5] >= 0.005 ? " " : ""}${d.b[5] >= 0.005 ? "−" + fmt(d.b[5]) : ""}</span>` : "") + `</div>` : "") +
         (d.t ? `<div class="row-tank"><i></i>Tank <b>${d.t[0] === d.t[1] ? d.t[0].toFixed(0) : d.t[0].toFixed(0) + "–" + d.t[1].toFixed(0)} °C</b></div>` : "") +
         `<div class="tip-gap muted">Home's energy came from</div>` +
         `<div class="row-solar"><i></i>Solar &amp; battery <b>${fmt(d.s)}</b></div>` +
