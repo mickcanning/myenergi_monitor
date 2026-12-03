@@ -1,6 +1,7 @@
 """myenergi monitor: live device values from the myenergi API, and report charts from monitor.py logs."""
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -725,6 +726,113 @@ def create_app(test_config=None):
                            "v": [{"rep": d["per"][s]["rate"], "hit": d["per"][s]["hit"], "rate": d["per"][s]["silence_rate"],
                                   "med": d["per"][s]["median"], "ph": round(d["per"][s]["powered_h"], 1)}
                                  for s in snos]} for d in days]}
+
+    # ---- quick A/B signal test ------------------------------------------------
+    AB_LIVE_S = 15 * 60          # the "right now" rate covers this long
+    AB_BLOCK_MIN = 15            # suggested time between swaps
+
+    def ab_context(test, now, tz, grid_sno):
+        """Blocks, results and a chart for one A/B test."""
+        end = test["ended"] or now
+        start = test["started"]
+        mins = harvi_signal.minute_counts(store, min(start, now - AB_LIVE_S), end, grid_sno)
+        seen = {sno for (sno,) in store._conn().execute(
+            "SELECT DISTINCT sno FROM readings WHERE device = 'harvi' AND poll >= ? AND poll < ?",
+            (min(start, now - AB_LIVE_S), end))}
+        snos = sorted(seen | set(mins), key=lambda x: (str(x) != str(grid_sno), str(x)))
+        per = []
+        span = max(end - start, 60)
+        for k, sno in enumerate(snos):
+            blocks = harvi_signal.ab_blocks(mins.get(sno, {}), test["switches"], end)
+            res = harvi_signal.ab_compare(blocks)
+            live = [g for m, g in mins.get(sno, {}).items() if m >= now - AB_LIVE_S]
+            vals = [b["rate"] for b in blocks if b["rate"] is not None] + [res["a_rate"] or 0, res["b_rate"] or 0]
+            ymax = 4.0 if max(vals + [0]) <= 4 else math.ceil(max(vals))
+            chart = [{"arm": b["arm"], "x0": round((b["from"] - start) / span * 100, 2),
+                      "x1": round((b["end"] - start) / span * 100, 2),
+                      "xs": round((b["start"] - start) / span * 100, 2),
+                      "y": None if b["rate"] is None or b["powered"] < harvi_signal.AB_MIN_BLOCK_MIN
+                      else round(100 - b["rate"] / ymax * 100, 2),
+                      "rate": b["rate"], "powered": b["powered"],
+                      "when": f"{datetime.fromtimestamp(b['start'], tz):%H:%M}–{datetime.fromtimestamp(b['end'], tz):%H:%M}"}
+                     for b in blocks]
+            per.append({"sno": sno, "k": k, "res": res, "chart": chart,
+                        "ticks": [{"y": round(100 - v / ymax * 100, 2), "text": f"{v:g}"}
+                                  for v in [ymax * i / 4 for i in range(1, 5)]],
+                        "live": sum(live) / len(live) if live else None, "live_min": len(live)})
+        hours, t = [], (start // 3600 + 1) * 3600
+        while t < end:
+            if (t - start) / span > 0.04 and (end - t) / span > 0.04:
+                hours.append({"x": round((t - start) / span * 100, 2), "text": f"{datetime.fromtimestamp(t, tz):%H:%M}"})
+            t += 3600
+        last_ts, last_arm = test["switches"][-1]
+        return {"per": per, "xlabels": [{"x": 0, "text": f"{datetime.fromtimestamp(start, tz):%H:%M}"}] + hours +
+                [{"x": 100, "text": f"{datetime.fromtimestamp(end, tz):%H:%M}"}],
+                "arm": last_arm, "since": datetime.fromtimestamp(last_ts, tz), "on_for": now - last_ts,
+                "next": datetime.fromtimestamp(last_ts + AB_BLOCK_MIN * 60, tz),
+                "settling": now - last_ts < harvi_signal.AB_SETTLE_S}
+
+    @app.get("/signal/test")
+    def ab_page():
+        tz, now = local_tz(), app.config.get("NOW") or time.time()
+        serials = sorted({s for (s,) in store._conn().execute(
+            "SELECT DISTINCT sno FROM readings WHERE device = 'harvi' AND poll >= ?", (now - 7 * 86400,))})
+        grid_sno = default_grid(serials) if serials else app.config["GRID_HARVI_SNO"]
+        tests = store.ab_tests()
+        active = next((t for t in tests if t["ended"] is None), None)
+        show = active
+        if request.args.get("id"):
+            show = next((t for t in tests if str(t["id"]) == request.args["id"]), active)
+        ctx = ab_context(show, now, tz, grid_sno) if show else None
+        return render_template("signal_test.html", tests=tests, active=active, show=show, ab=ctx, tz=tz,
+                               tz_name=app.config["TIMEZONE"], names=app.config["HARVI_NAMES"],
+                               settle_min=harvi_signal.AB_SETTLE_S // 60, block_min=AB_BLOCK_MIN,
+                               min_block=harvi_signal.AB_MIN_BLOCK_MIN, now=now,
+                               fmt_dt=lambda ts: datetime.fromtimestamp(ts, tz))
+
+    @app.post("/signal/test/start")
+    def ab_start():
+        f = request.form
+        a, b = (f.get("a") or "").strip()[:80], (f.get("b") or "").strip()[:80]
+        name = (f.get("name") or "").strip()[:120] or f"{a} vs {b}"
+        if a and b:
+            store.ab_start(name, a, b, app.config.get("NOW") or time.time())
+        return redirect(url_for("ab_page"))
+
+    def _ab_ts():
+        now = app.config.get("NOW") or time.time()
+        try:
+            ago = max(0, min(30, int(request.form.get("ago", "0"))))
+        except ValueError:
+            ago = 0
+        return now - ago * 60
+
+    @app.post("/signal/test/<int:test_id>/switch")
+    def ab_switch(test_id):
+        t = store.ab_test(test_id)
+        if t and t["ended"] is None:
+            arm = request.form.get("arm")
+            if arm not in ("a", "b"):
+                arm = "b" if t["switches"][-1][1] == "a" else "a"
+            ts = max(_ab_ts(), t["switches"][-1][0] + 60)
+            if arm != t["switches"][-1][1]:
+                store.ab_switch(test_id, ts, arm)
+        return redirect(url_for("ab_page"))
+
+    @app.post("/signal/test/<int:test_id>/undo")
+    def ab_undo(test_id):
+        store.ab_undo(test_id)
+        return redirect(url_for("ab_page"))
+
+    @app.post("/signal/test/<int:test_id>/finish")
+    def ab_finish(test_id):
+        store.ab_finish(test_id, app.config.get("NOW") or time.time())
+        return redirect(url_for("ab_page", id=test_id))
+
+    @app.post("/signal/test/<int:test_id>/delete")
+    def ab_delete(test_id):
+        store.ab_delete(test_id)
+        return redirect(url_for("ab_page"))
 
     @app.post("/signal/changes")
     def add_change():

@@ -912,6 +912,69 @@ def test_signal_matched_hours_huawei_states_and_heatmap(tmp_path):
     assert h3[t0]["g"]["powered"] == h2[t0]["g"]["powered"] > 1
 
 
+def test_ab_test_analysis(tmp_path):
+    import random, harvi_signal as hs
+    random.seed(11)
+    t0 = 1795000000 // 3600 * 3600
+    sw = [(t0 + i * 900, "ab"[i % 2]) for i in range(16)]           # 4 hours, a swap every 15 minutes
+    end = t0 + 16 * 900
+
+    def minutes(effect, drift=0.0):
+        out = {}
+        for m in range(t0, end, 60):
+            arm = sw[(m - t0) // 900][1]
+            base = 2.5 + drift * (m - t0) / 3600 + random.gauss(0, 0.25)
+            out[m] = max(0, base * (1 + effect if arm == "b" else 1))
+        return out
+    # blocks skip the settling minutes after each swap
+    blocks = hs.ab_blocks(minutes(0), sw, end)
+    assert len(blocks) == 16 and all(b["powered"] == 15 - hs.AB_SETTLE_S // 60 for b in blocks)
+    assert blocks[1]["arm"] == "b" and blocks[1]["from"] == t0 + 900 + hs.AB_SETTLE_S
+    # a 30% improvement shows, even with reception drifting down steadily through the evening
+    r = hs.ab_compare(hs.ab_blocks(minutes(0.3, drift=-0.3), sw, end))
+    assert r["tone"] == "good" and 20 < r["pct"] < 40 and r["swaps"] == 15 and r["a_blocks"] == r["b_blocks"] == 8
+    r = hs.ab_compare(hs.ab_blocks(minutes(-0.3), sw, end))
+    assert r["tone"] == "bad"
+    # no difference: no verdict, and an estimate of the swaps needed
+    r = hs.ab_compare(hs.ab_blocks(minutes(0, drift=0.4), sw, end))
+    assert r["tone"] == "none" and r["needed"] and abs(r["pct"]) < r["half_pct"]
+    # stretches without enough powered minutes don't count; one swap isn't enough for a range
+    few = hs.ab_blocks({m: 3 for m in range(t0, t0 + 1800, 60)}, sw[:2], t0 + 1800)
+    r = hs.ab_compare(few)
+    assert r["swaps"] == 1 and r["half"] is None and r["verdict"] == "Not enough data yet"
+    short = hs.ab_blocks({m: 3 for m in range(t0, t0 + 1800, 60)}, [(t0, "a"), (t0 + 600, "b")], t0 + 1800)
+    assert hs.ab_compare(short)["swaps"] == 0                       # A had only 7 powered minutes
+
+
+def test_ab_test_pages(tmp_path):
+    a = make_recorded_app(tmp_path, hours=6, step=15)
+    st = a.extensions["store"]
+    now = st.span()[1]
+    a.config["NOW"] = now
+    c = a.test_client()
+    html = c.get("/signal/test").get_data(as_text=True)
+    assert "Start a test" in html and "How it works" in html
+    assert "quick A/B test" in c.get("/report").get_data(as_text=True)
+    c.post("/signal/test/start", data={"a": "By the tank", "b": "On the cable"})
+    t = st.ab_active()
+    assert t["name"] == "By the tank vs On the cable" and t["switches"] == [(int(now), "a")]
+    a.config["NOW"] = now + 900
+    c.post(f"/signal/test/{t['id']}/switch", data={"arm": "b", "ago": "2"})
+    c.post(f"/signal/test/{t['id']}/switch", data={"arm": "b"})               # already on B: ignored
+    assert st.ab_test(t["id"])["switches"] == [(int(now), "a"), (int(now + 900 - 120), "b")]
+    html = c.get("/signal/test").get_data(as_text=True)
+    assert "I've swapped to A: By the tank" in html and "Results so far" in html and "now on" in html
+    c.post(f"/signal/test/{t['id']}/undo")
+    c.post(f"/signal/test/{t['id']}/undo")                                      # never removes the start
+    assert st.ab_test(t["id"])["switches"] == [(int(now), "a")]
+    c.post(f"/signal/test/{t['id']}/finish")
+    assert st.ab_active() is None
+    html = c.get(f"/signal/test?id={t['id']}").get_data(as_text=True)
+    assert "Earlier tests" in html and "Start a test" in html and ">Results <" in html
+    c.post(f"/signal/test/{t['id']}/delete")
+    assert st.ab_tests() == []
+
+
 def test_signal_page_and_change_log(tmp_path):
     a = make_recorded_app(tmp_path, hours=6, step=60)
     a.config["NOW"] = 1795000000 + 3 * 3600
@@ -1314,7 +1377,7 @@ if __name__ == "__main__":
                test_flow_recording_and_backfill, test_energy_page, test_estimate_combines_measured_and_sampled,
                test_history_sync, test_estimate_overnight_battery_charging, test_minutes_table_upgrade,
                test_quiet_solar_harvi_counts_as_zero, test_harvi_signal_metrics, test_signal_matched_hours_huawei_states_and_heatmap,
-               test_signal_page_and_change_log,
+               test_ab_test_analysis, test_ab_test_pages, test_signal_page_and_change_log,
                test_tank_temp_only_shown_once_it_changes, test_ember_tank_temperature,
                test_quick_ranges_merge_into_all_data, test_tariff_costs_and_pages,
                test_device_import_split_between_hot_water_and_car, test_car_charging_sessions_and_costs,

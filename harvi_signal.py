@@ -58,8 +58,9 @@ def _empty():
     return out
 
 
-def compute(store, start, end, grid_sno):
-    """{hour start: {sno: counts}} for whole hours in [start, end)."""
+def compute(store, start, end, grid_sno, minutes_out=None):
+    """{hour start: {sno: counts}} for whole hours in [start, end). With minutes_out (a dict), also records
+    {(sno, minute start): reports} for every powered minute."""
     start, end = int(start) // HOUR * HOUR, -(-int(end) // HOUR) * HOUR
     pad = 3 * HOUR
     rows = store._conn().execute(
@@ -131,6 +132,8 @@ def compute(store, start, end, grid_sno):
             if not powered:
                 continue
             got = bisect_left(times, m + 60) - bisect_left(times, m)
+            if minutes_out is not None:
+                minutes_out[(sno, m)] = got
             heard = got > 0
             c = out[m // HOUR * HOUR][sno]
             c["powered"] += 1
@@ -391,3 +394,91 @@ def heatmap(hourly, sno, days, tz):
         rows.append({"date": d["date"], "cells": cells, "powered": powered})
     avg = [s / n if n else None for s, n in sums]
     return rows, avg
+
+
+# -- quick A/B tests ------------------------------------------------------------------------------------------
+# Two setups (A and B, e.g. two antenna positions) are swapped back and forth every 20-30 minutes over an
+# evening. Reception wanders by about 15-25% from one half hour to the next whatever you do, and longer blocks
+# don't average that away, so the test relies on many swaps instead: each swap compares the blocks just before
+# and after it, and slow drift cancels because every block is compared with its neighbours on both sides.
+AB_SETTLE_S = 180         # ignore the first minutes after each swap (moving the antenna interrupts the signal)
+AB_MIN_BLOCK_MIN = 8      # a block needs this many powered minutes to count
+AB_TARGET = 0.10          # "swaps needed" aims for a 95% range of +-10% of A's rate
+
+
+def minute_counts(store, start, end, grid_sno):
+    """{sno: {minute start: reports}} for every powered minute in [start, end)."""
+    out = {}
+    compute(store, start, end, grid_sno, minutes_out=out)
+    per = {}
+    for (sno, m), got in out.items():
+        if start <= m and m + 60 <= end:
+            per.setdefault(sno, {})[m] = got
+    return per
+
+
+def ab_blocks(minutes, switches, end, settle=AB_SETTLE_S):
+    """Split one Harvi's {minute: reports} into blocks between switches [(ts, arm)], skipping `settle` seconds
+    after each. -> [{arm, start, end, powered, reports, rate}]"""
+    blocks = []
+    for i, (ts, arm) in enumerate(switches):
+        b1 = switches[i + 1][0] if i + 1 < len(switches) else end
+        b0 = min(ts + settle, b1)
+        ms = [m for m in minutes if b0 <= m and m + 60 <= b1]
+        reports = sum(minutes[m] for m in ms)
+        blocks.append({"arm": arm, "start": ts, "from": b0, "end": b1, "powered": len(ms), "reports": reports,
+                       "rate": reports / len(ms) if ms else None})
+    return blocks
+
+
+def ab_compare(blocks, min_minutes=AB_MIN_BLOCK_MIN):
+    """B against A from alternating blocks. Every neighbouring pair of usable blocks with different setups gives
+    one difference (B - A); the estimate is their mean, so each block is compared with the blocks either side
+    of it and steady drift cancels. The 95% range comes from how much blocks of the same setup vary from one
+    to the next (a cautious measure, as it includes any drift between them)."""
+    used = [b for b in blocks if b["powered"] >= min_minutes]
+    a = [b for b in used if b["arm"] == "a"]
+    b_ = [b for b in used if b["arm"] == "b"]
+    a_rate = sum(x["reports"] for x in a) / sum(x["powered"] for x in a) if a else None
+    b_rate = sum(x["reports"] for x in b_) / sum(x["powered"] for x in b_) if b_ else None
+    out = {"a_rate": a_rate, "b_rate": b_rate, "a_blocks": len(a), "b_blocks": len(b_), "swaps": 0,
+           "diff": None, "half": None, "pct": None, "needed": None, "verdict": "Not enough data yet",
+           "tone": "none"}
+    weights = [0] * len(used)
+    diffs = []
+    for i in range(len(used) - 1):
+        x, y = used[i], used[i + 1]
+        if x["arm"] == y["arm"]:
+            continue
+        bb, aa = (y, x) if y["arm"] == "b" else (x, y)
+        diffs.append(bb["rate"] - aa["rate"])
+        weights[i] += 1
+        weights[i + 1] += 1
+    out["swaps"] = len(diffs)
+    if not diffs:
+        return out
+    n = len(diffs)
+    out["diff"] = d = mean(diffs)
+    # block-to-block scatter within each setup
+    sq, k = 0.0, 0
+    for arm in ("a", "b"):
+        rs = [x["rate"] for x in used if x["arm"] == arm]
+        for r0, r1 in zip(rs, rs[1:]):
+            sq += (r1 - r0) ** 2 / 2
+            k += 1
+    if a_rate:
+        out["pct"] = 100 * d / a_rate
+    if k < 2 or not a_rate:
+        return out
+    sigma = math.sqrt(sq / k)
+    out["half"] = half = _t95(k) * sigma * math.sqrt(sum(w * w for w in weights)) / n
+    out["half_pct"] = 100 * half / a_rate
+    # a long alternating run has each block in two differences, so the range shrinks as 2 sigma / sqrt(swaps)
+    out["needed"] = math.ceil((1.96 * 2 * sigma / (AB_TARGET * a_rate)) ** 2)
+    if d - half > 0:
+        out["verdict"], out["tone"] = "B is better: more reports getting through", "good"
+    elif d + half < 0:
+        out["verdict"], out["tone"] = "A is better: fewer reports get through with B", "bad"
+    else:
+        out["verdict"] = "No clear difference yet"
+    return out

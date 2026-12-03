@@ -401,3 +401,47 @@ table.schedule { max-width:36rem; }
 .car-sessions .rates span + span::before { content:" · "; }
 .car-sessions .day-total td { border-top:1px dashed var(--line); }
 @media (max-width: 560px) { .eplot.car { height:160px; } .car-sessions .rates { display:none; } }
+
+/* Quick A/B signal test. A and B are categorical slots 1 (blue) and 4 (yellow) of the chart palette: distinct
+   from the Harvi colours (orange, aqua), and always shown with their letter. */
+.abtest { --arm-a:#2a78d6; --arm-b:#eda100; }
+:root[data-theme="dark"] .abtest { --arm-a:#3987e5; --arm-b:#c98500; }
+.abtest .crumb { margin:0 0 .2rem; font-size:.85em; }
+.abtest .crumb a { color:var(--ink2); }
+.ab-how { margin:.6rem 0 1rem; }
+.ab-how summary { cursor:pointer; font-weight:600; }
+.ab-how ul { margin:.4rem 0 0; padding-left:1.2rem; color:var(--ink2); }
+.ab-how li { margin:.25rem 0; }
+.ab-now { border:1px solid var(--line); border-radius:8px; background:var(--card); padding:.8rem 1rem; margin:1rem 0 1.4rem; }
+.ab-current { border-left:4px solid var(--arm-a); padding-left:.7rem; }
+.ab-current.arm-b { border-left-color:var(--arm-b); }
+.ab-big { font-size:1.35rem; font-weight:650; margin:.1rem 0; }
+.ab-chip { display:inline-block; min-width:1.5em; text-align:center; border-radius:4px; font-weight:700; padding:0 .3em;
+  color:#fff; background:var(--arm-a); }
+.ab-chip.arm-b { color:#0b0b0b; background:var(--arm-b); }
+.ab-switch { margin:.9rem 0 .4rem; }
+.ab-go { font-size:1rem; padding:.55rem 1rem; }
+.ab-go.arm-a { background:var(--arm-a); border-color:var(--arm-a); color:#fff; }
+.ab-go.arm-b { background:var(--arm-b); border-color:var(--arm-b); color:#0b0b0b; }
+.ab-secondary { display:flex; gap:.6rem; }
+.ab-secondary form { margin:0; }
+.ab-live { margin-top:.7rem; display:grid; gap:.2rem; font-size:.9em; }
+.ab-live b { font-variant-numeric:tabular-nums; }
+.ab-harvi { margin:1rem 0 1.6rem; }
+.ab-head .sig-name { margin-bottom:.2rem; }
+.ab-nums { display:flex; flex-wrap:wrap; gap:.2rem 1.2rem; align-items:baseline; }
+.ab-nums b { font-variant-numeric:tabular-nums; }
+.ab-chart { margin-top:.6rem; position:relative; }
+.eplot.ab-plot { height:130px; }
+.eplot .ab-band { fill-opacity:.12; }
+.eplot .ab-band.arm-a { fill:var(--arm-a); } .eplot .ab-band.arm-b { fill:var(--arm-b); }
+.eplot .ab-rate { stroke-width:3; stroke-linecap:round; }
+.eplot .ab-rate.arm-a { stroke:var(--arm-a); } .eplot .ab-rate.arm-b { stroke:var(--arm-b); }
+.ab-lab { position:absolute; top:2px; transform:translateX(-50%); font-size:.7rem; font-weight:650; color:var(--ink2); pointer-events:none; }
+.ab-hit { position:absolute; top:0; bottom:0; }
+.ab-hit:hover { background:var(--ink); opacity:.06; }
+.ab-chart .tip { top:-.4rem; transform:translateY(-100%); }
+.ab-table { margin-top:.4rem; font-size:.9em; }
+.ab-table summary { cursor:pointer; color:var(--ink2); }
+.ab-link { margin:1rem 0 0; }
+tr.on td { background:var(--line); }

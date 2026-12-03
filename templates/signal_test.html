@@ -1,0 +1,191 @@
+{% extends "base.html" %}
+{% block title %}Quick A/B test · myenergi monitor{% endblock %}
+{% block content %}
+<div class="abtest">
+<p class="muted crumb"><a href="{{ url_for('stored_report') }}#signal">Harvi health › Signal quality</a></p>
+<h1>Quick A/B test</h1>
+<p class="muted">Compare two setups (for example the antenna by the tank, and the antenna moved away on the cable)
+  in one evening instead of over several days. Swap between them every {{ block_min }} minutes or so, and press the
+  button each time you swap.</p>
+
+<details class="ab-how">
+  <summary>How it works</summary>
+  <ul>
+    <li>Reception drifts by about 15–25% from one half hour to the next even when nothing changes, so leaving
+      each setup in place for a day doesn't settle anything. Swapping often does: each swap compares the
+      time just before it with the time just after, and slow drift cancels out because every stretch is
+      compared with the stretches on both sides of it.</li>
+    <li>The first {{ settle_min }} minutes after each swap aren't counted, because moving the antenna interrupts
+      the signal.</li>
+    <li>A Harvi is only counted while it has current through its clamp (it powers itself from that current).
+      Evenings suit this test: both Harvis are usually powered then. A stretch needs at least
+      {{ min_block }} powered minutes to count.</li>
+    <li>On your recorded data, swapping every {{ block_min }} minutes for about 4 hours (16 swaps) gives a
+      range of about ±15%. That's enough to show a clear improvement in one evening. A smaller difference
+      needs more swaps, and the page tells you roughly how many.</li>
+    <li>Swapping more often than every 10 minutes is too short: reception stays similar for a few minutes at a
+      time, so very short stretches aren't independent and can give a false verdict.</li>
+  </ul>
+</details>
+
+{% if active %}
+  {% set ab_a = ab if show and show.id == active.id else none %}
+  <section class="ab-now" aria-live="polite">
+    {% set arm = ab.arm if ab_a else active.switches[-1][1] %}
+    <div class="ab-current arm-{{ arm }}">
+      <div class="muted">{{ active.name }} · now on</div>
+      <div class="ab-big"><span class="ab-chip arm-{{ arm }}">{{ arm|upper }}</span> {{ active[arm] }}</div>
+      {% if ab_a %}
+      <div class="muted">since {{ ab.since.strftime('%H:%M') }} ({{ (ab.on_for // 60)|int }} min)
+        {% if ab.settling %}· settling: not counted until {{ fmt_dt(ab.since.timestamp() + settle_min * 60).strftime('%H:%M') }}
+        {% else %}· next swap around <b>{{ ab.next.strftime('%H:%M') }}</b>{% endif %}</div>
+      {% endif %}
+    </div>
+    {% set other = 'b' if arm == 'a' else 'a' %}
+    <form method="post" action="{{ url_for('ab_switch', test_id=active.id) }}" class="controls ab-switch">
+      <input type="hidden" name="arm" value="{{ other }}">
+      <button type="submit" class="ab-go arm-{{ other }}">I've swapped to {{ other|upper }}: {{ active[other] }}</button>
+      <label>When <select name="ago">
+        <option value="0">just now</option><option value="1">1 min ago</option><option value="2">2 min ago</option>
+        <option value="5">5 min ago</option><option value="10">10 min ago</option></select></label>
+    </form>
+    <div class="row ab-secondary">
+      <form method="post" action="{{ url_for('ab_undo', test_id=active.id) }}"><button type="submit" class="secondary small-btn" {% if active.switches|length < 2 %}disabled{% endif %}>Undo last swap</button></form>
+      <form method="post" action="{{ url_for('ab_finish', test_id=active.id) }}" onsubmit="return confirm('Finish this test? You can still see its results afterwards.')"><button type="submit" class="secondary small-btn">Finish test</button></form>
+    </div>
+    {% if ab_a %}
+    <div class="ab-live">
+      {% for p in ab.per %}
+      <div><i class="sig-key h{{ p.k }}"></i>{{ names.get(p.sno) or p.sno }}, last 15 min:
+        {% if p.live is not none %}<b>{{ '%.2f' % p.live }}</b> reports/min <span class="muted">({{ p.live_min }} powered min)</span>
+        {% else %}<span class="muted">no current through its clamp, so it can't be tested right now</span>{% endif %}</div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </section>
+{% else %}
+  <section class="ab-start">
+    <h2>Start a test</h2>
+    <form method="post" action="{{ url_for('ab_start') }}" class="controls">
+      <label class="grow">A: the setup in place now <input type="text" name="a" maxlength="80" required placeholder="e.g. Antenna on the Eddi, by the tank"></label>
+      <label class="grow">B: the setup to compare <input type="text" name="b" maxlength="80" required placeholder="e.g. Antenna on the cable, 2 m away"></label>
+      <label class="grow">Name (optional) <input type="text" name="name" maxlength="120" placeholder="e.g. Antenna position"></label>
+      <button type="submit">Start with A now</button>
+    </form>
+  </section>
+{% endif %}
+
+{% if show and ab %}
+<section class="ab-results">
+  <h2>{{ 'Results so far' if show.ended is none else 'Results' }} <span class="muted">· {{ show.name }}, {{ fmt_dt(show.started).strftime('%a %-d %b %H:%M') }}{% if show.ended %}–{{ fmt_dt(show.ended).strftime('%H:%M') }}{% endif %}</span></h2>
+  <p class="muted"><span class="ab-chip arm-a">A</span> {{ show.a }} &nbsp; <span class="ab-chip arm-b">B</span> {{ show.b }}</p>
+  {% for p in ab.per %}{% set r = p.res %}
+  {% set powered = p.chart | selectattr('powered') | list | length > 0 %}
+  <div class="ab-harvi">
+    <div class="ab-head">
+      <div class="sig-name"><i class="sig-key h{{ p.k }}"></i>{{ names.get(p.sno) or p.sno }}</div>
+      {% if powered %}<div class="ab-nums">
+        <span>A <b>{{ '%.2f' % r.a_rate if r.a_rate is not none else '–' }}</b> <span class="muted">{{ r.a_blocks }} stretch{{ 'es' if r.a_blocks != 1 }}</span></span>
+        <span>B <b>{{ '%.2f' % r.b_rate if r.b_rate is not none else '–' }}</b> <span class="muted">{{ r.b_blocks }} stretch{{ 'es' if r.b_blocks != 1 }}</span></span>
+        <span>B vs A <b>{% if r.pct is not none %}{{ '%+.0f' % r.pct }}%{% if r.half_pct is defined %} ± {{ '%.0f' % r.half_pct }}%{% endif %}{% else %}–{% endif %}</b></span>
+        <span class="verdict {{ r.tone }}">{{ r.verdict }}</span>
+      </div>{% endif %}
+      <div class="muted small-note">{% if r.a_blocks + r.b_blocks %}{{ r.swaps }} swap{{ 's' if r.swaps != 1 }} counted.
+        {% if r.needed %}{% if r.needed > r.swaps %}About {{ r.needed }} swaps would narrow the range to ±10%
+        ({{ r.needed - r.swaps }} more).{% else %}Enough swaps for a range of about ±10%.{% endif %}{% endif %}
+        Reports per powered minute; higher is better.{% endif %}</div>
+    </div>
+    {% if not powered %}
+    <p class="muted">No current through its clamp during this test, so this Harvi couldn't be tested. A Harvi powers
+      itself from that current: try a time of day when it's powered (see the hour-by-hour heatmap).</p>
+    {% else %}
+    <figure class="ab-chart energy-chart" data-name="{{ names.get(p.sno) or p.sno }}">
+      <div class="eplot ab-plot">
+        {% for tk in p.ticks %}<span class="ytick" style="top:{{ tk.y }}%">{{ tk.text }}</span>{% endfor %}
+        <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+          {% for tk in p.ticks %}<line class="grid" x1="0" x2="1000" y1="{{ tk.y }}" y2="{{ tk.y }}"/>{% endfor %}
+          {% for b in p.chart %}
+          <rect class="ab-band arm-{{ b.arm }}" x="{{ b.x0 * 10 }}" width="{{ [(b.x1 - b.x0) * 10 - 2, 0]|max }}" y="0" height="100"/>
+          {% if b.y is not none %}<line class="ab-rate arm-{{ b.arm }}" x1="{{ b.x0 * 10 + 1 }}" x2="{{ [b.x1 * 10 - 3, b.x0 * 10 + 2]|max }}" y1="{{ b.y }}" y2="{{ b.y }}"/>{% endif %}
+          {% endfor %}
+          <line class="axis" x1="0" x2="1000" y1="100" y2="100"/>
+        </svg>
+        {% for b in p.chart %}
+          {% if b.x1 - b.x0 > 2.5 %}<span class="ab-lab" style="left:{{ (b.x0 + b.x1) / 2 }}%">{{ b.arm|upper }}</span>{% endif %}
+          <span class="ab-hit" style="left:{{ b.xs }}%; width:{{ [b.x1 - b.xs, 0.3]|max }}%"
+            data-t="{{ b.arm|upper }} · {{ b.when }}" data-v="{{ '%.2f' % b.rate if b.rate is not none else '' }}"
+            data-p="{{ b.powered }}" data-ok="{{ 1 if b.y is not none else 0 }}"></span>
+        {% endfor %}
+      </div>
+      <div class="xaxis">{% for l in ab.xlabels %}<span style="left:{{ l.x }}%">{{ l.text }}</span>{% endfor %}</div>
+      <div class="tip" hidden></div>
+    </figure>
+    <details class="ab-table"><summary>Each stretch as a table</summary>
+      <div class="table-scroll"><table>
+        <thead><tr><th>Setup</th><th>Time</th><th class="num">Powered min</th><th class="num">Reports/min</th></tr></thead>
+        <tbody>{% for b in p.chart %}<tr><td>{{ b.arm|upper }}</td><td>{{ b.when }}</td><td class="num">{{ b.powered }}</td>
+          <td class="num">{{ '%.2f' % b.rate if b.rate is not none else '–' }}{% if b.y is none and b.rate is not none %} <span class="muted">(too short to count)</span>{% endif %}</td></tr>{% endfor %}</tbody>
+      </table></div>
+    </details>
+    {% endif %}
+  </div>
+  {% endfor %}
+  {% if not ab.per %}<p class="muted">No Harvi readings yet for this test.</p>{% endif %}
+  <p class="muted small-note">The shaded stretches show which setup was in place; the gap at the start of each is the
+    {{ settle_min }} minutes not counted after a swap. The line in each stretch is its reports per powered minute.
+    The difference is the average change across swaps, with an approximate 95% range from how much stretches of the
+    same setup vary. A verdict needs that range to be clear of zero.</p>
+</section>
+{% endif %}
+
+{% set past = tests | selectattr('ended') | list %}
+{% if past %}
+<section>
+  <h2>Earlier tests</h2>
+  <div class="table-scroll"><table>
+    <thead><tr><th>When</th><th>Test</th><th class="num">Swaps</th><th></th></tr></thead>
+    <tbody>
+    {% for t in past %}
+      <tr{% if show and show.id == t.id %} class="on"{% endif %}>
+        <td>{{ fmt_dt(t.started).strftime('%a %-d %b %H:%M') }}</td>
+        <td><a href="{{ url_for('ab_page', id=t.id) }}">{{ t.name }}</a></td>
+        <td class="num">{{ t.switches|length - 1 }}</td>
+        <td><form method="post" action="{{ url_for('ab_delete', test_id=t.id) }}" onsubmit="return confirm('Delete this test?')"><button type="submit" class="secondary small-btn">Delete</button></form></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% endif %}
+</div>
+
+<script>
+  (function () {
+    document.querySelectorAll(".ab-chart").forEach((fig) => {
+      const tip = fig.querySelector(".tip"), plot = fig.querySelector(".ab-plot");
+      function show(e) {
+        const h = e.target.closest(".ab-hit");
+        if (!h) { tip.hidden = true; return; }
+        const v = h.dataset.v;
+        tip.innerHTML = `<div class="muted">${fig.dataset.name} · ${h.dataset.t}</div><div><b>${v ? v + " reports/min" : "No powered minutes"}</b>` +
+          ` <span class="muted">${h.dataset.p} powered min${h.dataset.ok === "1" ? "" : (v ? ", too short to count" : "")}</span></div>`;
+        tip.hidden = false;
+        const fr = fig.getBoundingClientRect(), hr = h.getBoundingClientRect();
+        tip.style.left = Math.max(4, Math.min(fr.width - tip.offsetWidth - 4, hr.left - fr.left + hr.width / 2 - tip.offsetWidth / 2)) + "px";
+      }
+      plot.addEventListener("pointermove", show);
+      plot.addEventListener("pointerdown", show);
+      fig.addEventListener("pointerleave", () => { tip.hidden = true; });
+    });
+    {% if active %}
+    // keep the live figures fresh, but never while you're choosing something
+    setInterval(() => {
+      const el = document.activeElement;
+      if (el && el.closest && el.closest("form, details[open] summary")) return;
+      if (document.querySelector(".ab-hit:hover")) return;
+      location.reload();
+    }, 60000);
+    {% endif %}
+  })();
+</script>
+{% endblock %}

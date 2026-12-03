@@ -54,6 +54,13 @@ CREATE TABLE IF NOT EXISTS signal_hours (
 CREATE TABLE IF NOT EXISTS changes (
     id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, note TEXT NOT NULL
 );
+-- Quick A/B signal tests: two setups swapped back and forth (see harvi_signal.ab_compare). Each switch records
+-- the setup ('a' or 'b') in place from that moment; the first switch is the start of the test.
+CREATE TABLE IF NOT EXISTS ab_tests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, a TEXT NOT NULL, b TEXT NOT NULL,
+    started INTEGER NOT NULL, ended INTEGER
+);
+CREATE TABLE IF NOT EXISTS ab_switches (test_id INTEGER NOT NULL, ts INTEGER NOT NULL, arm TEXT NOT NULL);
 -- App settings, e.g. the electricity tariff (JSON).
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 -- Zone temperatures from an EPH Ember heating system (optional), every few minutes.
@@ -314,6 +321,51 @@ class Store:
     def delete_change(self, change_id):
         with self._conn() as c:
             c.execute("DELETE FROM changes WHERE id = ?", (int(change_id),))
+
+    # -- quick A/B signal tests ------------------------------------------------
+    def ab_tests(self):
+        """Every A/B test, newest first, each with its switches [(ts, arm)] oldest first."""
+        tests = [{"id": i, "name": n, "a": a, "b": b, "started": st, "ended": en} for i, n, a, b, st, en in
+                 self._conn().execute("SELECT id, name, a, b, started, ended FROM ab_tests ORDER BY started DESC")]
+        for t in tests:
+            t["switches"] = self._conn().execute(
+                "SELECT ts, arm FROM ab_switches WHERE test_id = ? ORDER BY ts, rowid", (t["id"],)).fetchall()
+        return tests
+
+    def ab_test(self, test_id):
+        return next((t for t in self.ab_tests() if t["id"] == int(test_id)), None)
+
+    def ab_active(self):
+        return next((t for t in self.ab_tests() if t["ended"] is None), None)
+
+    def ab_start(self, name, a, b, ts):
+        with self._conn() as c:
+            c.execute("UPDATE ab_tests SET ended = ? WHERE ended IS NULL", (int(ts),))
+            test_id = c.execute("INSERT INTO ab_tests (name, a, b, started) VALUES (?, ?, ?, ?)",
+                                (name, a, b, int(ts))).lastrowid
+            c.execute("INSERT INTO ab_switches VALUES (?, ?, 'a')", (test_id, int(ts)))
+        return test_id
+
+    def ab_switch(self, test_id, ts, arm):
+        with self._conn() as c:
+            c.execute("INSERT INTO ab_switches VALUES (?, ?, ?)", (int(test_id), int(ts), arm))
+
+    def ab_undo(self, test_id):
+        """Remove the latest switch, but never the start."""
+        with self._conn() as c:
+            rows = c.execute("SELECT rowid FROM ab_switches WHERE test_id = ? ORDER BY ts, rowid",
+                             (int(test_id),)).fetchall()
+            if len(rows) > 1:
+                c.execute("DELETE FROM ab_switches WHERE rowid = ?", (rows[-1][0],))
+
+    def ab_finish(self, test_id, ts):
+        with self._conn() as c:
+            c.execute("UPDATE ab_tests SET ended = ? WHERE id = ? AND ended IS NULL", (int(ts), int(test_id)))
+
+    def ab_delete(self, test_id):
+        with self._conn() as c:
+            c.execute("DELETE FROM ab_switches WHERE test_id = ?", (int(test_id),))
+            c.execute("DELETE FROM ab_tests WHERE id = ?", (int(test_id),))
 
     def energy_by_half_hour(self, start_ts, end_ts):
         """{half-hour start (unix s): (home kWh, of which from the grid kWh, seconds covered)} for [start, end).
