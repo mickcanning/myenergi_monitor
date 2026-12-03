@@ -646,12 +646,40 @@ def create_app(test_config=None):
             comparisons.append({**ch, "when": datetime.fromtimestamp(ch["ts"], tz),
                                 "before": (datetime.fromtimestamp(b0, tz), datetime.fromtimestamp(b1, tz)),
                                 "after": (datetime.fromtimestamp(a0, tz), datetime.fromtimestamp(max(a0, a1), tz)),
-                                "rows": harvi_signal.compare(hourly, snos, hours_in(b0, b1), hours_in(a0, a1))})
+                                "rows": harvi_signal.compare(hourly, snos, hours_in(b0, b1), hours_in(a0, a1), tz)})
         return {"snos": snos, "headline": headline, "days": days, "trend": trend, "changes": comparisons,
+                "heat": signal_heatmaps(hourly, snos, days[-HEAT_DAYS:], changes, tz),
                 "interference": harvi_signal.interference(hourly, snos, in_range),
                 "now_local": datetime.fromtimestamp(now, tz).strftime("%Y-%m-%dT%H:%M"),
                 "tz": app.config["TIMEZONE"], "powered_w": harvi_signal.POWERED_W,
                 "silence_s": harvi_signal.SILENCE_S}
+
+    HEAT_DAYS = 21
+    HEAT_BINS = (1.0, 1.5, 2.0, 2.5, 3.0, 3.5)      # reports per powered minute: 7 shades, light (few) to dark
+
+    def signal_heatmaps(hourly, snos, days, changes, tz):
+        """A day x hour-of-day grid of reports per powered minute for each Harvi, oldest day at the top, with a
+        bottom row averaging each hour over the days shown."""
+        def cell(v, powered, chg=None):
+            q = None if v is None else sum(v >= x for x in HEAT_BINS)
+            return {"q": q, "v": v, "p": powered, "chg": chg}
+
+        marks = {}
+        for ch in changes:
+            t = datetime.fromtimestamp(ch["ts"], tz)
+            marks[(t.date(), t.hour)] = f"{t:%H:%M} {ch['note']}"
+        maps = []
+        for k, sno in enumerate(snos):
+            rows, avg = harvi_signal.heatmap(hourly, sno, days, tz)
+            maps.append({"sno": sno, "k": k,
+                         "rows": [{"label": r["date"].strftime("%a %-d %b"),
+                                   "cells": [cell(v, r["powered"][h], marks.get((r["date"], h)))
+                                             for h, v in enumerate(r["cells"])]} for r in rows],
+                         "avg": [cell(v, None) for v in avg]})
+        edges = (0,) + HEAT_BINS
+        legend = [f"< {HEAT_BINS[0]:g}"] + [f"{a:g}–{b:g}" for a, b in zip(edges[1:], HEAT_BINS[1:])] + \
+            [f"{HEAT_BINS[-1]:g}+"]
+        return {"maps": maps, "legend": legend, "days": len(days)}
 
     def harvi_signal_chart(days, snos, changes, tz):
         """Daily hit rate and silences per powered hour, as two panels in a 1000 x 100 viewBox."""

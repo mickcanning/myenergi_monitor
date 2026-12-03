@@ -19,14 +19,19 @@ every metric counts only time when the Harvi had current to power it ("powered")
   report interval  time between consecutive reports while powered (median and 95th percentile).
   silence          an interval of at least SILENCE_S while powered; counted per powered hour.
 
-Minutes and intervals while the app wasn't polling don't count. The interference check splits the hit rate by
-whether the immersion heater (Eddi) or the car charger (Zappi) was drawing power at the time.
+Minutes and intervals while the app wasn't polling don't count. The interference check splits the report rate
+by what was running at the time: the immersion heater (Eddi), the car charger (Zappi), and, when FusionSolar is
+set up, the battery charging or discharging and the solar panels generating (Huawei inverters are a common
+source of radio noise).
 
-Before/after comparisons use clock hours as the unit (minutes within an hour are not independent), comparing
-the mean hourly report rate before and after a change with an approximate 95% interval (Welch).
+Before/after comparisons use clock hours as the unit (minutes within an hour are not independent). Reception
+follows a daily pattern (it depends on what's running in the house), so each local hour of the day is compared
+only with the same hour of the day on the other side of the change, and the differences are pooled with an
+approximate 95% interval. With too few matching hours it falls back to comparing the plain hourly means (Welch).
 """
 import json
 import math
+from datetime import datetime
 from bisect import bisect_left, bisect_right
 from statistics import mean, median, variance
 
@@ -36,12 +41,21 @@ DEVICE_ON_W = 100        # immersion heater / car charger "on"
 MAX_POLL_GAP_S = 120     # polling gaps longer than this are recording pauses, not silences
 MIN_HOUR_MINUTES = 10    # an hour needs this many powered minutes to count in before/after comparisons
 LONG_QUIET_S = 900       # without independent measurements, a silence longer than this is taken as no current
+BATTERY_ON_W = 100       # battery charging / discharging (FusionSolar's 5-minute reading)
+SOLAR_ON_W = 50          # solar panels generating
+HUAWEI_SLOT_S = 300
 HOUR = 3600
+VERSION = 2              # cached hours from an older version are recomputed
+# The states each powered minute is split by: (key, label). Recorded as <key>_p (powered minutes),
+# <key>_h (minutes heard) and <key>_r (reports).
+STATES = ("eddi", "zappi", "idle", "bchg", "bdis", "bidle", "sun", "dark")
 
 
 def _empty():
-    return {"powered": 0, "heard": 0, "reports": 0, "eddi_p": 0, "eddi_h": 0, "eddi_r": 0, "zappi_p": 0,
-            "zappi_h": 0, "zappi_r": 0, "idle_p": 0, "idle_h": 0, "idle_r": 0, "silences": 0, "intervals": []}
+    out = {"powered": 0, "heard": 0, "reports": 0, "silences": 0, "intervals": [], "hw": 0}
+    for k in STATES:
+        out.update({f"{k}_p": 0, f"{k}_h": 0, f"{k}_r": 0})
+    return out
 
 
 def compute(store, start, end, grid_sno):
@@ -56,6 +70,7 @@ def compute(store, start, end, grid_sno):
     mins = store.minutes(start, end)
     flows = store._conn().execute("SELECT poll, eddi, zappi FROM flows WHERE poll >= ? AND poll < ?",
                                   (start, end)).fetchall()
+    huawei = {ts: (batt, solar) for ts, _, batt, solar in store.huawei(start - HUAWEI_SLOT_S, end)}
     sampled_on = {}
     for poll, ed, zp in flows:
         m = poll // 60 * 60
@@ -75,6 +90,16 @@ def compute(store, start, end, grid_sno):
         if meas is not None and (meas[3] is not None or meas[4] is not None):
             return (meas[3] or 0) / 60 >= DEVICE_ON_W, (meas[4] or 0) / 60 >= DEVICE_ON_W
         return sampled_on.get(m, (False, False))
+
+    def huawei_states(m):
+        """The battery and solar states for minute m from FusionSolar's 5-minute reading, or ()."""
+        batt, solar = huawei.get(m // HUAWEI_SLOT_S * HUAWEI_SLOT_S, (None, None))
+        out = []
+        if batt is not None:
+            out.append("bchg" if batt >= BATTERY_ON_W else "bdis" if batt <= -BATTERY_ON_W else "bidle")
+        if solar is not None:
+            out.append("sun" if solar >= SOLAR_ON_W else "dark")
+        return out
 
     by_sno = {}
     for poll, sno, report, w in rows:
@@ -112,11 +137,13 @@ def compute(store, start, end, grid_sno):
             c["heard"] += heard
             c["reports"] += got
             e_on, z_on = device_on(m)
-            for key, on in (("eddi", e_on), ("zappi", z_on), ("idle", not e_on and not z_on)):
-                if on:
-                    c[f"{key}_p"] += 1
-                    c[f"{key}_h"] += heard
-                    c[f"{key}_r"] += got
+            hw = huawei_states(m)
+            c["hw"] += bool(hw)
+            states = [k for k, on in (("eddi", e_on), ("zappi", z_on), ("idle", not e_on and not z_on)) if on] + hw
+            for key in states:
+                c[f"{key}_p"] += 1
+                c[f"{key}_h"] += heard
+                c[f"{key}_r"] += got
         # intervals between reports while powered (assigned to the hour the interval ends in)
         for (t0, w0), (t1, w1) in zip(reps, reps[1:]):
             if not (start <= t1 < end) or not recording(t0, t1):
@@ -143,7 +170,9 @@ def hours(store, start, end, grid_sno, now):
     for h, sno, data in store._conn().execute(
             "SELECT hour, sno, data FROM signal_hours WHERE hour >= ? AND hour < ? AND grid = ?",
             (start, min(end, final_until), str(grid_sno))):
-        out.setdefault(h, {})[sno] = json.loads(data)
+        d = json.loads(data)
+        if d.pop("v", None) == VERSION:
+            out.setdefault(h, {})[sno] = d
     missing = [h for h in range(start, end, HOUR) if h not in out and h < now]
     runs, run = [], []
     for h in missing:
@@ -157,9 +186,10 @@ def hours(store, start, end, grid_sno, now):
     for r in chunks:
         got = compute(store, r[0], r[-1] + HOUR, grid_sno)
         out.update(got)
-        rows = [(h, sno, str(grid_sno), json.dumps(c)) for h, per in got.items() if h + HOUR <= final_until
-                for sno, c in per.items()]
-        rows += [(h, "", str(grid_sno), "{}") for h, per in got.items() if h + HOUR <= final_until and not per]
+        rows = [(h, sno, str(grid_sno), json.dumps({**c, "v": VERSION})) for h, per in got.items()
+                if h + HOUR <= final_until for sno, c in per.items()]
+        rows += [(h, "", str(grid_sno), json.dumps({"v": VERSION})) for h, per in got.items()
+                 if h + HOUR <= final_until and not per]
         if rows:
             with store._conn() as c:
                 c.executemany("INSERT OR REPLACE INTO signal_hours VALUES (?, ?, ?, ?)", rows)
@@ -175,7 +205,7 @@ def _sum(hourly, sno, hs):
         if not c:
             continue
         for k in tot:
-            tot[k] = tot[k] + c[k]
+            tot[k] = tot[k] + c.get(k, tot[k] * 0)
     return tot
 
 
@@ -204,17 +234,28 @@ def rate_ci(k, n, eff=4):
     return max(0.0, r - h), r + h
 
 
+# Interference rows: (state, label, baseline state, baseline label).
+INTERFERENCE = (("eddi", "Immersion heater on", "idle", "Heater and charger off"),
+                ("zappi", "Car charging", "idle", "Heater and charger off"),
+                ("bchg", "Battery charging", "bidle", "Battery idle"),
+                ("bdis", "Battery discharging", "bidle", "Battery idle"),
+                ("sun", "Solar generating", "dark", "No solar"))
+
+
 def interference(hourly, snos, hs):
-    """Reports per powered minute with the immersion heater on, and with the car charging, against minutes when
-    neither was drawing power, per Harvi."""
+    """Reports per powered minute while each thing was running (the immersion heater, the car charger, the battery
+    charging or discharging, solar generating) against minutes when it wasn't, per Harvi. The battery and solar
+    rows only appear once there's FusionSolar data for the range."""
     out = []
     for sno in snos:
         t = _sum(hourly, sno, hs)
         rows = []
-        for key, label in (("eddi", "Immersion heater on"), ("zappi", "Car charging")):
-            on_p, on_r, off_p, off_r = t[f"{key}_p"], t[f"{key}_r"], t["idle_p"], t["idle_r"]
+        for key, label, base, base_label in INTERFERENCE:
+            if key in ("bchg", "bdis", "sun") and not t["hw"]:
+                continue
+            on_p, on_r, off_p, off_r = t[f"{key}_p"], t[f"{key}_r"], t[f"{base}_p"], t[f"{base}_r"]
             if not on_p:
-                rows.append({"label": label, "on": None})
+                rows.append({"label": label, "base": base_label, "on": None})
                 continue
             on, off = on_r / on_p, (off_r / off_p if off_p else None)
             ci_on, ci_off = rate_ci(on_r, on_p), rate_ci(off_r, off_p)
@@ -226,20 +267,29 @@ def interference(hourly, snos, hs):
                     verdict = "More reports get through while it's on"
                 else:
                     verdict = "No clear difference"
-            rows.append({"label": label, "on": on, "on_p": on_p, "off": off, "off_p": off_p,
+            rows.append({"label": label, "base": base_label, "on": on, "on_p": on_p, "off": off, "off_p": off_p,
                          "ci_on": ci_on, "ci_off": ci_off, "verdict": verdict})
         out.append({"sno": sno, "rows": rows})
     return out
 
 
 def _hour_values(hourly, sno, hs):
-    """Per clock hour with enough powered minutes: (reports per powered minute, silences per powered hour)."""
+    """Per clock hour with enough powered minutes: (hour, reports per powered minute, silences per powered hour)."""
     vals = []
     for h in hs:
         c = hourly.get(h, {}).get(sno)
         if c and c["powered"] >= MIN_HOUR_MINUTES:
-            vals.append((c.get("reports", 0) / c["powered"], c["silences"] / (c["powered"] / 60)))
+            vals.append((h, c.get("reports", 0) / c["powered"], c["silences"] / (c["powered"] / 60)))
     return vals
+
+
+def _t95(df):
+    """Two-sided 95% Student t quantile (approximate for in-between df)."""
+    table = {1: 12.71, 2: 4.30, 3: 3.18, 4: 2.78, 5: 2.57, 6: 2.45, 7: 2.36, 8: 2.31, 9: 2.26, 10: 2.23,
+             12: 2.18, 15: 2.13, 20: 2.09, 30: 2.04, 60: 2.00, 120: 1.98}
+    if df >= 120:
+        return 1.96
+    return table[min(k for k in table if k >= df)] if df > 1 else 12.71
 
 
 def welch(a, b):
@@ -253,14 +303,58 @@ def welch(a, b):
     return d, t * se
 
 
-def compare(hourly, snos, before_hs, after_hs):
-    """Before vs after a change, per Harvi."""
+MIN_MATCHED_GROUPS = 3   # hours of the day seen on both sides before a like-for-like comparison is used
+
+
+def matched(a, b):
+    """Like-for-like difference: a and b are [(group, value)] (the group is the hour of the day). Within each
+    group seen on both sides the difference of the means is taken; they're pooled, weighting each by how many
+    hours it has, with a 95% interval from the scatter within groups. Returns (difference, half-width, mean of
+    a over the matched groups, hours of a used, hours of b used), or None with too little to go on."""
+    ga, gb = {}, {}
+    for g, v in a:
+        ga.setdefault(g, []).append(v)
+    for g, v in b:
+        gb.setdefault(g, []).append(v)
+    both = [g for g in ga if g in gb]
+    if len(both) < MIN_MATCHED_GROUPS:
+        return None
+    sw = sd = sbase = ss = 0.0
+    n = 0
+    for g in both:
+        xa, xb = ga[g], gb[g]
+        ma, mb = mean(xa), mean(xb)
+        w = 1 / (1 / len(xa) + 1 / len(xb))
+        sw, sd, sbase = sw + w, sd + w * (mb - ma), sbase + w * ma
+        ss += sum((x - ma) ** 2 for x in xa) + sum((x - mb) ** 2 for x in xb)
+        n += len(xa) + len(xb)
+    df = n - 2 * len(both)
+    if df < 3:
+        return None
+    sigma = math.sqrt(ss / df)
+    return (sd / sw, _t95(df) * sigma / math.sqrt(sw), sbase / sw,
+            sum(len(ga[g]) for g in both), sum(len(gb[g]) for g in both))
+
+
+def compare(hourly, snos, before_hs, after_hs, tz=None):
+    """Before vs after a change, per Harvi. With tz, each local hour of the day is compared like for like
+    (see matched()); otherwise, or with too few matching hours, the plain hourly means (Welch)."""
+    def hod(h):
+        return datetime.fromtimestamp(h, tz).hour if tz else None
+
     out = []
     for sno in snos:
         a, b = _hour_values(hourly, sno, before_hs), _hour_values(hourly, sno, after_hs)
         sa, sb = summary(_sum(hourly, sno, before_hs)), summary(_sum(hourly, sno, after_hs))
-        rate = welch([x[0] for x in a], [x[0] for x in b])
-        sil = welch([x[1] for x in a], [x[1] for x in b])
+        m = matched([(hod(h), r) for h, r, _ in a], [(hod(h), r) for h, r, _ in b]) if tz else None
+        if m:
+            ms = matched([(hod(h), x) for h, _, x in a], [(hod(h), x) for h, _, x in b])
+            rate, sil, base, method = m[:2], ms[:2] if ms else None, m[2], "matched"
+            used = (m[3], m[4])
+        else:
+            rate = welch([x[1] for x in a], [x[1] for x in b])
+            sil = welch([x[2] for x in a], [x[2] for x in b])
+            base, method, used = sa["rate"], "plain", (len(a), len(b))
         if rate is None:
             verdict, tone = "Not enough data yet", "none"
         elif rate[0] - rate[1] > 0:
@@ -270,8 +364,30 @@ def compare(hourly, snos, before_hs, after_hs):
         else:
             verdict, tone = "No clear change yet", "none"
         pct = None
-        if rate and sa["rate"]:
-            pct = (100 * rate[0] / sa["rate"], 100 * rate[1] / sa["rate"])
+        if rate and base:
+            pct = (100 * rate[0] / base, 100 * rate[1] / base)
         out.append({"sno": sno, "before": sa, "after": sb, "hours_before": len(a), "hours_after": len(b),
-                    "rate_diff": rate, "rate_pct": pct, "silence_diff": sil, "verdict": verdict, "tone": tone})
+                    "rate_diff": rate, "rate_pct": pct, "silence_diff": sil, "verdict": verdict, "tone": tone,
+                    "method": method, "matched_before": used[0], "matched_after": used[1]})
     return out
+
+
+def heatmap(hourly, sno, days, tz):
+    """Reports per powered minute for each local hour of each day: [{"date", "cells": [value or None] * 24,
+    "powered": [minutes] * 24}], plus a final row "avg" averaging each hour over the days (hour-weighted)."""
+    rows, sums = [], [[0, 0] for _ in range(24)]
+    for d in days:
+        cells, powered = [None] * 24, [0] * 24
+        for h in range(int(d["a"]) // HOUR * HOUR, int(d["b"]), HOUR):
+            c = hourly.get(h, {}).get(sno)
+            if not c or h < d["a"]:
+                continue
+            k = datetime.fromtimestamp(h, tz).hour
+            powered[k] += c["powered"]
+            if c["powered"] >= MIN_HOUR_MINUTES:
+                cells[k] = c["reports"] / c["powered"]
+                sums[k][0] += cells[k]
+                sums[k][1] += 1
+        rows.append({"date": d["date"], "cells": cells, "powered": powered})
+    avg = [s / n if n else None for s, n in sums]
+    return rows, avg

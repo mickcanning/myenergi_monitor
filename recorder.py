@@ -379,6 +379,9 @@ class Store:
             c.executemany("INSERT OR REPLACE INTO huawei VALUES (?, ?, ?, ?)", rows)
             c.execute("INSERT OR REPLACE INTO huawei_days VALUES (?, ?, ?)",
                       (day, int(now or time.time()), 1 if complete else 0))
+            if rows:        # the signal check splits by battery and solar state: recount those hours
+                ts = [r[0] for r in rows]
+                c.execute("DELETE FROM signal_hours WHERE hour >= ? AND hour <= ?", (min(ts) // 3600 * 3600, max(ts)))
 
     def huawei_days(self):
         return {d: bool(cp) for d, cp in self._conn().execute("SELECT day, complete FROM huawei_days")}

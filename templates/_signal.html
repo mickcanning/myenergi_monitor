@@ -59,6 +59,38 @@
     <figcaption class="muted">Dashed lines mark changes from the log below. Days with no powered time are left blank.</figcaption>
   </figure>
 
+  {% set hm = signal.heat %}
+  <h3>Hour by hour <span class="muted">(last {{ hm.days }} days, {{ signal.tz }})</span></h3>
+  <p class="muted">Reports per powered minute in each hour (see the key: the strongest shade is best). Patterns that repeat at the same time
+    every day come from something in the house; a change in every hour from one day on points to the change logged
+    then (outlined). Blank: under 10 minutes of that hour with current through the clamp, or the app wasn't recording.</p>
+  <div class="heat-legend" aria-hidden="true"><span class="muted">Reports/min</span>
+    {% for l in hm.legend %}<span><i class="q{{ loop.index0 }}"></i>{{ l }}</span>{% endfor %}
+    <span><i class="na"></i>No data</span><span><i class="na chg"></i>Change logged</span></div>
+  <div class="heat-grid">
+    {% for m in hm.maps %}
+    <figure class="heat" data-name="{{ names.get(m.sno) or m.sno }}">
+      <div class="panel-title"><i class="sig-key h{{ m.k }}"></i>{{ names.get(m.sno) or m.sno }}</div>
+      <div class="heat-table" role="table" aria-label="Reports per powered minute by day and hour, {{ names.get(m.sno) or m.sno }}">
+        <div class="heat-row heat-hours" role="row"><span class="heat-label"></span>
+          {% for h in range(24) %}<span class="heat-h" role="columnheader">{{ '%02d' % h if h % 3 == 0 else '' }}</span>{% endfor %}</div>
+        {% for r in m.rows %}
+        <div class="heat-row" role="row"><span class="heat-label" role="rowheader">{{ r.label }}</span>
+          {% for c in r.cells %}<span role="cell" class="heat-c {{ 'q%d' % c.q if c.q is not none else 'na' }}{{ ' chg' if c.chg }}"
+            data-t="{{ r.label }}, {{ '%02d:00' % loop.index0 }}" data-v="{{ '%.2f' % c.v if c.v is not none else '' }}"
+            data-p="{{ c.p }}"{% if c.chg %} data-c="{{ c.chg }}"{% endif %}
+            aria-label="{{ '%02d:00' % loop.index0 }} {{ '%.2f' % c.v if c.v is not none else 'no data' }}"></span>{% endfor %}</div>
+        {% endfor %}
+        <div class="heat-row heat-avg" role="row"><span class="heat-label" role="rowheader">Average</span>
+          {% for c in m.avg %}<span role="cell" class="heat-c {{ 'q%d' % c.q if c.q is not none else 'na' }}"
+            data-t="Average, {{ '%02d:00' % loop.index0 }}" data-v="{{ '%.2f' % c.v if c.v is not none else '' }}"
+            aria-label="{{ '%02d:00' % loop.index0 }} {{ '%.2f' % c.v if c.v is not none else 'no data' }}"></span>{% endfor %}</div>
+      </div>
+    </figure>
+    {% endfor %}
+    <div class="tip heat-tip" hidden></div>
+  </div>
+
   <h3>Changes</h3>
   <p class="muted">Note each change you make (a new antenna, moving it, a new cable) at the time you made it.
     Each one gets a before/after comparison of up to a week either side, skipping half an hour around the change.</p>
@@ -95,28 +127,35 @@
     </table></div>
     <p class="muted small-note">Before: {{ c.before[0].strftime('%-d %b %H:%M') }} – {{ c.before[1].strftime('%-d %b %H:%M') }} ·
       after: {{ c.after[0].strftime('%-d %b %H:%M') }} – {{ c.after[1].strftime('%-d %b %H:%M') }}.
-      The change is the difference in the average hourly report rate, with an approximate 95% range; a verdict
-      needs that range to be clear of zero. Hours count when the Harvi was powered for at least 10 minutes.</p>
+      {% set mr = c.rows | selectattr('method', 'equalto', 'matched') | list %}
+      {% if mr %}Compared like for like: each hour of the day only against the same hour of the day on the other side
+      ({% for r in mr %}{{ names.get(r.sno) or r.sno }} {{ r.matched_before }} h before, {{ r.matched_after }} h after{{ '; ' if not loop.last }}{% endfor %}),
+      because reception follows a daily pattern.{% endif %}
+      {% if mr | length < c.rows | length %}{{ 'Otherwise' if mr else 'Not enough matching hours of the day yet, so this' }} compares the plain average hourly rate.{% endif %}
+      The change has an approximate 95% range; a verdict needs that range to be clear of zero. Hours count when the
+      Harvi was powered for at least 10 minutes.</p>
   </div>
   {% else %}
   <p class="muted">No changes logged yet.</p>
   {% endfor %}
 
   <h3>Interference check <span class="muted">(selected range)</span></h3>
-  <p class="muted">Reports per powered minute while the immersion heater or the car charger was drawing power,
-    against minutes when neither was. If the heater or the charger interferes with the radio, fewer reports get
-    through while it's on.</p>
+  <p class="muted">Reports per powered minute while something was running, against minutes when it wasn't. If it
+    interferes with the radio, fewer reports get through while it's on. The battery and solar rows use FusionSolar's
+    5-minute readings (Huawei inverters can be a source of radio noise). Each row is a rough guide: things that run
+    at the same times of day, like the battery charging overnight, can't be fully told apart.</p>
   <div class="table-scroll"><table>
-    <thead><tr><th>Harvi</th><th>While…</th><th class="num">Reports/min while on</th><th class="num">While both off</th><th>Reading</th></tr></thead>
+    <thead><tr><th>Harvi</th><th>While…</th><th class="num">Reports/min</th><th>Compared with</th><th class="num">Reports/min</th><th>Reading</th></tr></thead>
     <tbody>
     {% for h in signal.interference %}{% set hi = loop.index0 %}{% for r in h.rows %}
       <tr>
         <td>{% if loop.first %}<i class="sig-key h{{ hi }}"></i>{{ names.get(h.sno) or h.sno }}{% endif %}</td>
         <td>{{ r.label }}</td>
         {% if r.on is none %}
-        <td class="num">–</td><td class="num">–</td><td class="muted">Didn't happen while powered in this range</td>
+        <td class="num">–</td><td>{{ r.base }}</td><td class="num">–</td><td class="muted">Didn't happen while powered in this range</td>
         {% else %}
         <td class="num">{{ '%.2f' % r.on }} <span class="muted">{{ '%.1f' % (r.on_p / 60) }} h</span></td>
+        <td>{{ r.base }}</td>
         <td class="num">{{ '%.2f' % r.off if r.off is not none else '–' }} <span class="muted">{{ '%.1f' % (r.off_p / 60) }} h</span></td>
         <td>{{ r.verdict }}</td>
         {% endif %}
@@ -150,5 +189,30 @@
     function hide() { bands.forEach((b) => b.hidden = true); tip.hidden = true; }
     plots.forEach((p) => { p.addEventListener("pointermove", show); p.addEventListener("pointerdown", show); });
     fig.addEventListener("pointerleave", hide);
+  })();
+  (function () {
+    const grid = document.querySelector(".heat-grid");
+    if (!grid) return;
+    const tip = grid.querySelector(".heat-tip");
+    let cur = null;
+    const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+    function show(e) {
+      const c = e.target.closest(".heat-c");
+      if (!c) { hide(); return; }
+      if (cur) cur.classList.remove("on");
+      cur = c; c.classList.add("on");
+      const name = c.closest(".heat").dataset.name, v = c.dataset.v, p = c.dataset.p;
+      tip.innerHTML = `<div class="muted">${name} · ${c.dataset.t}</div>` +
+        `<div><b>${v ? v + " reports/min" : "No data"}</b>${p && p !== "None" ? ` <span class="muted">${p} min powered</span>` : ""}</div>` +
+        (c.dataset.c ? `<div class="muted">Change: ${esc(c.dataset.c)}</div>` : "");
+      tip.hidden = false;
+      const gr = grid.getBoundingClientRect(), cr = c.getBoundingClientRect();
+      tip.style.left = Math.max(4, Math.min(gr.width - tip.offsetWidth - 4, cr.left - gr.left + cr.width / 2 - tip.offsetWidth / 2)) + "px";
+      tip.style.top = (cr.top - gr.top - tip.offsetHeight - 6) + "px";
+    }
+    function hide() { if (cur) cur.classList.remove("on"); cur = null; tip.hidden = true; }
+    grid.addEventListener("pointermove", show);
+    grid.addEventListener("pointerdown", show);
+    grid.addEventListener("pointerleave", hide);
   })();
 </script>

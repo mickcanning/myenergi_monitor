@@ -71,7 +71,7 @@
 <p><a href="{{ png_url }}?{{ query }}" download>Download PNG</a></p>
 
 <h2>Per Harvi</h2>
-<table>
+<div class="table-scroll"><table>
   <thead><tr>
     <th>Harvi</th><th class="num">Median age (s)</th><th class="num">95th pct (s)</th><th class="num">Max age (s)</th>
     <th class="num">% polls over {{ '%g' % params.thresh_s }} s</th><th class="num">Same, night only</th>
@@ -90,7 +90,7 @@
     </tr>
   {% endfor %}
   </tbody>
-</table>
+</table></div>
 
 <h2>Gaps of concern (grid Harvi)</h2>
 <p class="muted">
@@ -99,7 +99,7 @@
   a silence that runs into a recording pause is cut off at the last poll before it.
 </p>
 {% if stats.concerns %}
-<table>
+<div class="table-scroll"><table>
   <thead><tr><th>Silence ended (UTC)</th><th class="num">Length (s)</th><th class="num">CT before (W)</th><th class="num">CT after (W)</th></tr></thead>
   <tbody>
   {% for e in stats.concerns %}
@@ -107,7 +107,7 @@
         <td class="num">{{ '%.0f' % e.ct_before }}</td><td class="num">{{ '%.0f' % e.ct_after }}</td></tr>
   {% endfor %}
   </tbody>
-</table>
+</table></div>
 {% else %}
 <p>None found with these settings.</p>
 {% endif %}

@@ -840,6 +840,78 @@ def test_harvi_signal_metrics(tmp_path):
     assert {r["tone"] for r in harvi_signal.compare(h2, ["g"], [h for h in h2 if h < change], [h for h in h2 if h >= change])} == {"none"}
 
 
+def test_signal_matched_hours_huawei_states_and_heatmap(tmp_path):
+    import random, time, harvi_signal
+    from datetime import timezone as tzu
+    # A strong daily pattern (2.0 reports/min overnight, 3.5 in the day) and an after-period whose hours lean
+    # towards the night: the plain means mislead, the like-for-like comparison sees the real +0.2.
+    random.seed(3)
+    t0 = 1795000000 // 86400 * 86400
+
+    def counts(rate):
+        c = harvi_signal._empty()
+        c.update(powered=60, heard=60, reports=round(rate * 60))
+        return c
+    hourly = {}
+    for day in range(6):
+        for hod in range(24):
+            after = day >= 3
+            if after and 8 <= hod < 20 and hod % 3:      # most daytime hours missing after the change
+                continue
+            base = 3.5 if 8 <= hod < 20 else 2.0
+            hourly[t0 + day * 86400 + hod * 3600] = {"g": counts(base + (0.2 if after else 0) + random.gauss(0, 0.1))}
+    before = [h for h in hourly if h < t0 + 3 * 86400]
+    after = [h for h in hourly if h >= t0 + 3 * 86400]
+    plain = harvi_signal.compare(hourly, ["g"], before, after)[0]
+    like = harvi_signal.compare(hourly, ["g"], before, after, tz=tzu.utc)[0]
+    assert plain["method"] == "plain" and plain["rate_diff"][0] < 0 and plain["tone"] != "good"   # misled by the mix
+    assert like["method"] == "matched" and like["tone"] == "good"
+    assert abs(like["rate_diff"][0] - 0.2) < 0.06 and like["rate_diff"][1] < 0.1
+    assert like["matched_after"] == len(after) and like["matched_before"] == 3 * 16   # 16 hours of the day both sides
+    # too few hours of the day on both sides -> plain comparison
+    few = harvi_signal.compare(hourly, ["g"], before[:2], after[:2], tz=tzu.utc)[0]
+    assert few["method"] == "plain"
+
+    # the heatmap: 24 cells per day, None where unpowered, and an hourly average row
+    days = [{"date": None, "a": t0 + d * 86400, "b": t0 + (d + 1) * 86400} for d in range(6)]
+    rows, avg = harvi_signal.heatmap(hourly, "g", days, tzu.utc)
+    assert len(rows) == 6 and all(len(r["cells"]) == 24 for r in rows)
+    assert rows[4]["cells"][10] is None and rows[4]["cells"][9] is not None and rows[0]["cells"][10] is not None
+    assert 2.0 < avg[2] < 2.4 and 3.3 < avg[12] < 3.9
+
+    # battery and solar states from FusionSolar split the interference check; rows appear only with data
+    change = t0 + 86400
+    st, _ = _signal_store(tmp_path, 0.2, 0.2, change)
+    hs = list(range(t0, t0 + 2 * 86400, 3600))
+    h1 = harvi_signal.hours(st, t0, t0 + 2 * 86400, "g", t0 + 3 * 86400)
+    labels = [r["label"] for r in harvi_signal.interference(h1, ["g"], hs)[0]["rows"]]
+    assert labels == ["Immersion heater on", "Car charging"]
+    st.save_minutes("2026-11-17", [], complete=True)            # makes the computed hours final, so cached
+    st.save_minutes(time.strftime("%Y-%m-%d", time.gmtime(t0 + 86400)), [], complete=True)
+    h1 = harvi_signal.hours(st, t0, t0 + 2 * 86400, "g", t0 + 3 * 86400)
+    assert st._conn().execute("SELECT COUNT(*) FROM signal_hours").fetchone()[0] >= 24
+    data = st._conn().execute("SELECT data FROM signal_hours LIMIT 1").fetchone()[0]
+    assert f'"v": {harvi_signal.VERSION}' in data
+    # FusionSolar history arriving later recounts those hours: charging for 12 h, idle after; sun 08-16
+    rows = [(t, 50, 2000 if t < t0 + 43200 else 0, 1500 if 8 <= (t - t0) // 3600 % 24 < 16 else 0)
+            for t in range(t0, t0 + 2 * 86400, 300)]
+    st.save_huawei_day("x", rows, complete=True)
+    assert st._conn().execute("SELECT COUNT(*) FROM signal_hours").fetchone()[0] == 0
+    h2 = harvi_signal.hours(st, t0, t0 + 2 * 86400, "g", t0 + 3 * 86400)
+    got = {r["label"]: r for r in harvi_signal.interference(h2, ["g"], hs)[0]["rows"]}
+    assert list(got) == ["Immersion heater on", "Car charging", "Battery charging", "Battery discharging",
+                         "Solar generating"]
+    assert got["Battery charging"]["on_p"] > 600 and got["Battery charging"]["base"] == "Battery idle"
+    assert got["Battery discharging"]["on"] is None
+    assert got["Battery charging"]["verdict"] == "No clear difference"    # same loss throughout
+    assert got["Solar generating"]["on_p"] > 600 and got["Solar generating"]["off_p"] > 1200
+    # an old-format cached row (no version) is recomputed rather than trusted
+    with st._conn() as c:
+        c.execute("UPDATE signal_hours SET data = '{\"powered\": 1}'")
+    h3 = harvi_signal.hours(st, t0, t0 + 2 * 86400, "g", t0 + 3 * 86400)
+    assert h3[t0]["g"]["powered"] == h2[t0]["g"]["powered"] > 1
+
+
 def test_signal_page_and_change_log(tmp_path):
     a = make_recorded_app(tmp_path, hours=6, step=60)
     a.config["NOW"] = 1795000000 + 3 * 3600
@@ -850,6 +922,7 @@ def test_signal_page_and_change_log(tmp_path):
     assert r.status_code == 302 and r.headers["Location"].endswith("#signal")
     html = c.get("/report").get_data(as_text=True)
     assert "Larger antenna" in html and "Reports/min before" in html
+    assert "Hour by hour" in html and html.count('class="heat-c') >= 48 and ' chg"' in html
     cid = a.extensions["store"].changes()[0]["id"]
     assert c.post("/signal/changes", data={"when": "nonsense", "note": "x"}).status_code == 302
     assert len(a.extensions["store"].changes()) == 1                   # a bad time is ignored
@@ -1240,7 +1313,8 @@ if __name__ == "__main__":
                test_stored_report_with_recording_gap, test_overview_page, test_energy_buckets_and_totals,
                test_flow_recording_and_backfill, test_energy_page, test_estimate_combines_measured_and_sampled,
                test_history_sync, test_estimate_overnight_battery_charging, test_minutes_table_upgrade,
-               test_quiet_solar_harvi_counts_as_zero, test_harvi_signal_metrics, test_signal_page_and_change_log,
+               test_quiet_solar_harvi_counts_as_zero, test_harvi_signal_metrics, test_signal_matched_hours_huawei_states_and_heatmap,
+               test_signal_page_and_change_log,
                test_tank_temp_only_shown_once_it_changes, test_ember_tank_temperature,
                test_quick_ranges_merge_into_all_data, test_tariff_costs_and_pages,
                test_device_import_split_between_hot_water_and_car, test_car_charging_sessions_and_costs,
