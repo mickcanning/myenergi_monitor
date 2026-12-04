@@ -1,5 +1,6 @@
 """Run with:  python -m pytest -q   (or: python tests/test_app.py)"""
 import io
+import re
 import time
 import sys
 from datetime import datetime, timedelta, timezone
@@ -1057,6 +1058,7 @@ def test_signal_page_and_change_log(tmp_path):
     html = c.get("/report").get_data(as_text=True)
     assert "Larger antenna" in html and "Reports/min before" in html
     assert "Hour by hour" in html and html.count('class="heat-c') >= 48 and ' chg"' in html
+    assert len(re.findall(r'class="heat-c[^"]* now"', html)) == 2   # the current hour, once per Harvi
     cid = a.extensions["store"].changes()[0]["id"]
     assert c.post("/signal/changes", data={"when": "nonsense", "note": "x"}).status_code == 302
     assert len(a.extensions["store"].changes()) == 1                   # a bad time is ignored

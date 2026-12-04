@@ -291,6 +291,7 @@ button.secondary { background:var(--card); color:var(--ink); border:1px solid va
 .heat-avg .heat-label { color:var(--ink); font-weight:600; }
 .heat-c.na, .heat-legend i.na { background:transparent; box-shadow:inset 0 0 0 1px var(--line); }
 .heat-c.chg, .heat-legend i.chg { box-shadow:inset 0 0 0 2px var(--ink); }
+.heat-c.now, .heat-legend i.now { outline:2px solid var(--good); outline-offset:1px; }   /* the current hour */
 .heat-c.on { outline:2px solid var(--ink); outline-offset:1px; }
 .heat-legend { display:flex; flex-wrap:wrap; gap:.3rem .8rem; font-size:.75rem; color:var(--ink2); align-items:center; margin:.3rem 0 .2rem; }
 .heat-legend i { display:inline-block; width:12px; height:12px; border-radius:2px; margin-right:.3rem; vertical-align:-2px; }

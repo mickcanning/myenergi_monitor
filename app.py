@@ -677,7 +677,7 @@ def create_app(test_config=None):
                                 "after": (datetime.fromtimestamp(a0, tz), datetime.fromtimestamp(max(a0, a1), tz)),
                                 "rows": harvi_signal.compare(hourly, snos, hours_in(b0, b1), hours_in(a0, a1), tz)})
         return {"snos": snos, "headline": headline, "days": days, "trend": trend, "changes": comparisons,
-                "heat": signal_heatmaps(hourly, snos, days[-HEAT_DAYS:], changes, tz),
+                "heat": signal_heatmaps(hourly, snos, days[-HEAT_DAYS:], changes, tz, now),
                 "interference": harvi_signal.interference(hourly, snos, in_range),
                 "now_local": datetime.fromtimestamp(now, tz).strftime("%Y-%m-%dT%H:%M"),
                 "tz": app.config["TIMEZONE"], "powered_w": harvi_signal.POWERED_W,
@@ -686,12 +686,14 @@ def create_app(test_config=None):
     HEAT_DAYS = 21
     HEAT_BINS = (1.0, 1.5, 2.0, 2.5, 3.0, 3.5)      # reports per powered minute: 7 shades, light (few) to dark
 
-    def signal_heatmaps(hourly, snos, days, changes, tz):
+    def signal_heatmaps(hourly, snos, days, changes, tz, now):
         """A day x hour-of-day grid of reports per powered minute for each Harvi, oldest day at the top, with a
-        bottom row averaging each hour over the days shown."""
-        def cell(v, powered, chg=None):
+        bottom row averaging each hour over the days shown. The current hour is marked `now`."""
+        t_now = datetime.fromtimestamp(now, tz)
+
+        def cell(v, powered, chg=None, day=None, hour=None):
             q = None if v is None else sum(v >= x for x in HEAT_BINS)
-            return {"q": q, "v": v, "p": powered, "chg": chg}
+            return {"q": q, "v": v, "p": powered, "chg": chg, "now": (day, hour) == (t_now.date(), t_now.hour)}
 
         marks = {}
         for ch in changes:
@@ -702,7 +704,7 @@ def create_app(test_config=None):
             rows, avg = harvi_signal.heatmap(hourly, sno, days, tz)
             maps.append({"sno": sno, "k": k,
                          "rows": [{"label": r["date"].strftime("%a %-d %b"),
-                                   "cells": [cell(v, r["powered"][h], marks.get((r["date"], h)))
+                                   "cells": [cell(v, r["powered"][h], marks.get((r["date"], h)), r["date"], h)
                                              for h, v in enumerate(r["cells"])]} for r in rows],
                          "avg": [cell(v, None) for v in avg]})
         edges = (0,) + HEAT_BINS

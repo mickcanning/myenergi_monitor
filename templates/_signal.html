@@ -66,7 +66,7 @@
     then (outlined). Blank: under 10 minutes of that hour with current through the clamp, or the app wasn't recording.</p>
   <div class="heat-legend" aria-hidden="true"><span class="muted">Reports/min</span>
     {% for l in hm.legend %}<span><i class="q{{ loop.index0 }}"></i>{{ l }}</span>{% endfor %}
-    <span><i class="na"></i>No data</span><span><i class="na chg"></i>Change logged</span></div>
+    <span><i class="na"></i>No data</span><span><i class="na chg"></i>Change logged</span><span><i class="na now"></i>Now</span></div>
   <div class="heat-grid">
     {% for m in hm.maps %}
     <figure class="heat" data-name="{{ names.get(m.sno) or m.sno }}">
@@ -76,7 +76,7 @@
           {% for h in range(24) %}<span class="heat-h" role="columnheader">{{ '%02d' % h if h % 3 == 0 else '' }}</span>{% endfor %}</div>
         {% for r in m.rows %}
         <div class="heat-row" role="row"><span class="heat-label" role="rowheader">{{ r.label }}</span>
-          {% for c in r.cells %}<span role="cell" class="heat-c {{ 'q%d' % c.q if c.q is not none else 'na' }}{{ ' chg' if c.chg }}"
+          {% for c in r.cells %}<span role="cell" class="heat-c {{ 'q%d' % c.q if c.q is not none else 'na' }}{{ ' chg' if c.chg }}{{ ' now' if c.now }}"
             data-t="{{ r.label }}, {{ '%02d:00' % loop.index0 }}" data-v="{{ '%.2f' % c.v if c.v is not none else '' }}"
             data-p="{{ c.p }}"{% if c.chg %} data-c="{{ c.chg }}"{% endif %}
             aria-label="{{ '%02d:00' % loop.index0 }} {{ '%.2f' % c.v if c.v is not none else 'no data' }}"></span>{% endfor %}</div>
