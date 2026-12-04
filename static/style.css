@@ -132,7 +132,7 @@ button.secondary { background:var(--card); color:var(--ink); border:1px solid va
 .flow text { fill:var(--ink); font-family:inherit; }
 .flow .hub-pct { font-size:20px; font-weight:700; font-variant-numeric:tabular-nums; }
 .flow .hub-sub { font-size:10.5px; fill:var(--ink2); }
-.flow .node-cap { font-size:12.5px; fill:var(--ink2); }
+.flow .node-cap { font-size:14px; font-weight:500; }   /* full ink: the diagram shrinks to fit a phone */
 .flow .node-value { font-size:17px; font-weight:650; font-variant-numeric:tabular-nums; }
 .flow .node.idle .node-value { fill:var(--ink2); font-weight:500; }
 .flow .node-label { font-size:12px; font-weight:600; }

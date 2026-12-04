@@ -51,10 +51,10 @@
       {% endif %}
       {% if n.top %}
       <text class="node-value" x="{{ n.x }}" y="{{ n.y - 84 }}" text-anchor="middle">{{ n.value }}</text>
-      {% for line in n.caption[:2] %}<text class="node-cap" x="{{ n.x }}" y="{{ n.y - 64 + loop.index0 * 15 }}" text-anchor="middle">{{ line }}</text>{% endfor %}
+      {% for line in n.caption[:2] %}<text class="node-cap" x="{{ n.x }}" y="{{ n.y - 66 + loop.index0 * 17 }}" text-anchor="middle">{{ line }}</text>{% endfor %}
       {% else %}
       <text class="node-value" x="{{ n.x }}" y="{{ n.y + 56 }}" text-anchor="middle">{{ n.value }}</text>
-      {% for line in n.caption %}<text class="node-cap" x="{{ n.x }}" y="{{ n.y + 76 + loop.index0 * 15 }}" text-anchor="middle">{{ line }}</text>{% endfor %}
+      {% for line in n.caption %}<text class="node-cap" x="{{ n.x }}" y="{{ n.y + 77 + loop.index0 * 17 }}" text-anchor="middle">{{ line }}</text>{% endfor %}
       {% endif %}
     </g>
     {% if n.key in ('home', 'zappi') %}</a>{% endif %}

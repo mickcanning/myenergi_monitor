@@ -22,8 +22,9 @@ IDLE_W = 20            # below this a link is drawn as idle
 # (e.g. the battery stopped charging at 02:00 but the Harvi's last report still said -3 kW until 05:00).
 SOLAR_STALE_S = 300
 
-EDDI_STATES = {0: "Starting", 1: "Waiting for surplus", 2: "Grid demand response", 3: "Heating",
-               4: "Boosting", 5: "Tank at max temperature", 6: "Stopped"}
+# Kept short: three of these sit side by side under the Overview's bottom nodes.
+EDDI_STATES = {0: "Starting", 1: "Awaiting surplus", 2: "Demand response", 3: "Heating",
+               4: "Boosting", 5: "Tank at max", 6: "Stopped"}
 ZAPPI_PLUG = {"A": "Car unplugged", "B1": "Car connected", "B2": "Waiting for car", "C1": "Ready to charge",
               "C2": "Charging", "F": "Fault"}
 ZAPPI_MODES = {1: "Fast", 2: "Eco", 3: "Eco+", 4: "Stopped"}
@@ -172,10 +173,10 @@ def _zappi_caption(rec):
     return [x for x in lines if x]
 
 
-# Layout in a 380 x 440 viewBox: sources across the top, the hub in the middle, loads across the bottom.
+# Layout in a 380 x 445 viewBox: sources across the top, the hub in the middle, loads across the bottom.
 # Above each top node: its power, then up to two status lines; below each bottom node the same. No text labels:
 # the icons say what each node is (the labels stay in the SVG's <title> for screen readers).
-TOP_Y, BOTTOM_Y, HEIGHT = 100, 338, 440
+TOP_Y, BOTTOM_Y, HEIGHT = 100, 338, 445
 CENTRE, HUB_R, NODE_R = (190, 225), 42, 32
 SOC_R = 37             # the battery's state-of-charge gauge, just outside its node
 GAUGE_START, GAUGE_SWEEP = 135, 270     # degrees, clockwise from east: 0% at bottom-left, 100% at bottom-right
@@ -309,7 +310,7 @@ def build(status, show_tank_temp=False, tank=None, rooms=None, battery=None):
     for k, x in zip(bottom, xs):
         w, y = v[k], BOTTOM_Y
         if k == "home":
-            cap = [f"{r['name']} {r['current']:.1f} °C" for r in (rooms or [])[:2]] or \
+            cap = [f"{r['name'][:10].rstrip()} {r['current']:.1f}°C" for r in (rooms or [])[:2]] or \
                 ["Using" if w >= IDLE_W else "Idle"]           # room temperatures from the heating system
             add(k, (x, y), "Home", w, cap, True, "load", False)
         elif k == "eddi":

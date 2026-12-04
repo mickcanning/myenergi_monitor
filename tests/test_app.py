@@ -1086,7 +1086,7 @@ def test_ember_tank_temperature(tmp_path):
     c = a.test_client()
     html = c.get("/").get_data(as_text=True)
     assert "Tank 61 °C" in html                                         # read straight from Ember
-    assert "Downstairs 21.2 °C" in html and "Upstairs 21.4 °C" in html   # rooms on the Home node
+    assert "Downstairs 21.2°C" in html and "Upstairs 21.4°C" in html   # rooms on the Home node
     fake.tank = None                                                     # Ember down: the rest still works
     html = c.get("/").get_data(as_text=True)
     assert "Tank" not in html and "Hot water" in html
