@@ -69,21 +69,4 @@
   </figcaption>
 </figure>
 
-<div class="device-strip">
-  {% for d in devices %}
-  <a class="chip" href="{{ url_for('dashboard') }}#{{ d.kind }}-{{ d.sno }}">
-    <img src="{{ d.image }}" alt="" width="36" height="36">
-    <span class="chip-body">
-      <span class="chip-name">{{ d.name or d.label }}{% if d.is_hub %} <span class="badge">hub</span>{% endif %}
-        <i class="dot {{ d.freshness }}" title="Last report {{ d.age_s | duration if d.age_s is not none else 'unknown' }} ago"></i></span>
-      {% set shown = d.cts | selectattr('shown') | list %}
-      {% for ct in shown %}
-      <span class="chip-ct">{{ ct.name }} <b>{{ ct.watts | power }}</b></span>
-      {% else %}
-      <span class="chip-ct muted">No CTs in use</span>
-      {% endfor %}
-    </span>
-  </a>
-  {% endfor %}
-</div>
 {% endif %}

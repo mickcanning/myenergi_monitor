@@ -535,7 +535,7 @@ def test_overview_page(tmp_path):
     html = c.get("/").get_data(as_text=True)
     assert "<h1>Overview</h1>" in html and 'class="flow"' in html and 'class="on">Overview' in html
     assert "4.0 kW" in html and "Hot water" in html and "Importing" in html     # 4000 W on the Grid CT
-    assert 'href="/live#eddi-999"' in html and 'href="/live#harvi-111"' in html
+    assert 'class="device-strip"' not in html                                    # devices live on the Live values tab
     assert c.get("/partials/overview").status_code == 200
     assert 'id="eddi-999"' in c.get("/live").get_data(as_text=True)
 

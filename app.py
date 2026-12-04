@@ -283,9 +283,7 @@ def create_app(test_config=None):
 
     def overview_context():
         status = current_status()
-        devices = apply_ct_prefs(summarise(status, app.config["HARVI_NAMES"]))
-        for d in devices:
-            d["image"] = url_for("static", filename=device_image(d["kind"]))
+        devices = summarise(status, app.config["HARVI_NAMES"])     # only for the hub's reading time
         hub = next((d for d in devices if d["is_hub"]), devices[0] if devices else None)
         store.note_tank_temps(status)
         eddi = next((r for r in status.get("eddi", []) or [] if isinstance(r, dict) and "sno" in r), None)
@@ -294,7 +292,7 @@ def create_app(test_config=None):
         hw = ember.hot_water(zones)
         rooms = [z for z in zones if not z["hot_water"] and z["current"] is not None]
         return {"flow": flow.build(status, show_tank_temp=show_temp, tank=hw["current"] if hw else None,
-                                   rooms=rooms, battery=battery_now()), "devices": devices,
+                                   rooms=rooms, battery=battery_now()),
                 "error": None,
                 "reading_utc": hub and hub["report_utc"], "reading_age": hub and hub["age_s"]}
 
