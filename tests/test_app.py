@@ -533,7 +533,8 @@ def test_flow_values():
 def test_overview_page(tmp_path):
     c = make_app(tmp_path).test_client()
     html = c.get("/").get_data(as_text=True)
-    assert "<h1>Overview</h1>" in html and 'class="flow"' in html and 'class="on">Overview' in html
+    assert '<h1 class="sr-only">Overview</h1>' in html and "Readings from" not in html and 'class="flow"' in html
+    assert 'class="stale-warning"' in html and "No new readings for" in html        # the fixture's readings are old and 'class="on">Overview' in html
     assert "4.0 kW" in html and "Hot water" in html and "Importing" in html     # 4000 W on the Grid CT
     assert 'class="device-strip"' not in html                                    # devices live on the Live values tab
     assert c.get("/partials/overview").status_code == 200

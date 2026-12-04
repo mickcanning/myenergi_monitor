@@ -2,10 +2,12 @@
   <p class="error" role="alert">{{ error }}</p>
 {% elif flow %}
 {% set cx, cy = flow.centre %}
-<p class="muted overview-time">
-  {% if reading_utc %}Readings from {{ reading_utc }} UTC{% if reading_age is not none %} ({{ reading_age | duration }} ago){% endif %}.{% endif %}
-  <span id="status"></span>
+{% if stale %}
+<p class="stale-warning" role="alert" title="{{ 'Last reading ' ~ reading_utc ~ ' UTC' if reading_utc else '' }}">
+  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4.5M12 17.2v.1"/></svg>
+  {% if reading_age is not none %}No new readings for {{ reading_age | duration }}{% else %}No readings from the hub{% endif %}
 </p>
+{% endif %}
 <figure class="flow">
   <svg viewBox="0 0 380 {{ flow.height }}" role="img" aria-labelledby="flow-title">
     <title id="flow-title">Power flow:

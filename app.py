@@ -33,6 +33,7 @@ log = logging.getLogger(__name__)
 
 ID_RE = re.compile(r"^[0-9a-f]{32}$")
 UPLOAD_MAX_AGE_S = 7 * 24 * 3600
+STALE_READING_S = 300     # the Overview warns once the hub's latest report is older than this (cf. devices.freshness)
 
 
 def load_dotenv(path=".env"):
@@ -294,7 +295,8 @@ def create_app(test_config=None):
         return {"flow": flow.build(status, show_tank_temp=show_temp, tank=hw["current"] if hw else None,
                                    rooms=rooms, battery=battery_now()),
                 "error": None,
-                "reading_utc": hub and hub["report_utc"], "reading_age": hub and hub["age_s"]}
+                "reading_utc": hub and hub["report_utc"], "reading_age": hub and hub["age_s"],
+                "stale": not hub or hub["age_s"] is None or hub["age_s"] > STALE_READING_S}
 
     @app.get("/")
     def overview():

@@ -1,11 +1,13 @@
 {% extends "base.html" %}
 {% block title %}Overview · myenergi monitor{% endblock %}
 {% block content %}
-<h1>Overview</h1>
+<h1 class="sr-only">Overview</h1>
+<p id="status" class="stale-warning" role="alert" hidden></p>
 <div id="overview">{% include "_overview.html" %}</div>
 <script>
   (function () {
     const box = document.getElementById("overview");
+    const status = document.getElementById("status");
     // Each refresh brings a new <svg>, whose animation clock starts at zero; set it to the page's clock so the
     // moving arrowheads carry on smoothly instead of jumping back to the start.
     function syncArrows() {
@@ -19,12 +21,13 @@
         if (r.status === 401) return location.reload();   // signed out: reload into the login page
         const helpOpen = !!box.querySelector("details.flow-help[open]");
         box.innerHTML = await r.text();
+        status.hidden = true;
         const help = box.querySelector("details.flow-help");
         if (help) help.open = helpOpen;   // keep the explanation open across refreshes
         syncArrows();
       } catch (e) {
-        const s = document.getElementById("status");
-        if (s) s.textContent = "Refresh failed: " + e;
+        status.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4.5M12 17.2v.1"/></svg> Can't reach the monitor; retrying`;
+        status.hidden = false;
       }
     }
     setInterval(refresh, {{ refresh * 1000 }});

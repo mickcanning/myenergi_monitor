@@ -108,7 +108,11 @@ button.secondary { background:var(--card); color:var(--ink); border:1px solid va
 .hub-badge text { fill:var(--blue); font:700 14px system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing:.02em; }
 .device-meta { margin:.1rem 0 0; color:var(--ink2); font-size:.85em; font-variant-numeric:tabular-nums; }
 /* Overview: power flow between sources (top), the hub (middle) and loads (bottom). */
-.overview-time { margin-top:-.4rem; }
+.sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+.stale-warning { display:flex; align-items:center; justify-content:center; gap:.4rem; margin:0 auto .6rem; max-width:480px;
+  padding:.4rem .7rem; border:1px solid var(--warn-line); border-radius:8px; color:var(--warn); font-size:.9em; }
+.stale-warning[hidden] { display:none; }
+.stale-warning svg { flex:none; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
 .flow { margin:0 auto; max-width:480px; }
 .flow svg { width:100%; height:auto; display:block; overflow:visible; }
 .flow figcaption { text-align:center; font-size:.8em; margin-top:.3rem; }
