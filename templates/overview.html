@@ -17,7 +17,10 @@
       try {
         const r = await fetch("{{ url_for('overview_partial') }}", {cache: "no-store"});
         if (r.status === 401) return location.reload();   // signed out: reload into the login page
+        const helpOpen = !!box.querySelector("details.flow-help[open]");
         box.innerHTML = await r.text();
+        const help = box.querySelector("details.flow-help");
+        if (help) help.open = helpOpen;   // keep the explanation open across refreshes
         syncArrows();
       } catch (e) {
         const s = document.getElementById("status");

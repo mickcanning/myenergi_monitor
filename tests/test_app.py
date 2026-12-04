@@ -1371,14 +1371,14 @@ def test_fusionsolar_parsing_and_recording(tmp_path):
     c = a.test_client()
     assert "soc-ring" not in c.get("/").get_data(as_text=True)           # FusionSolar not set up: one node
     import re
-    nodes = lambda html: dict(re.findall(r'node-label"[^>]*>([^<]+)</text>\s*<text class="node-value"[^>]*>([^<]+)<',
-                                         html))
+    nodes = lambda html: {k: w for k, w in re.findall(r'data-node="(\w+)">(?:(?!data-node).)*?class="node-value"[^>]*>([^<]+)<',
+                                                           html, re.S) if k in ("solar", "battery", "grid")}
     a.extensions["recorder"] = rec
     rec.huawei_now = (now, {"soc": 42.0, "solar": 300.0})                 # 900 W live = 300 W solar + 600 W battery
     html = c.get("/").get_data(as_text=True)
-    assert nodes(html) == {"Solar": "300 W", "Battery": "600 W", "Grid": "4.0 kW"} and '>42%</text>' in html
+    assert nodes(html) == {"solar": "300 W", "battery": "600 W", "grid": "4.0 kW"} and '>42%</text>' in html
     assert "1 min ago" in html and 'class="soc-ring"' in html and 'stroke-dasharray="73.2 232.5"' in html
-    assert 'stroke-dasharray="174.4 232.5" transform="rotate(135 190 115)"' in html   # the 270° track
+    assert 'stroke-dasharray="174.4 232.5" transform="rotate(135 190 100)"' in html   # the 270° track
     assert 'class="node src-solar"' in html                                # discharging: a source
     a.config["NOW"] = now + 1300                                         # over 20 minutes old: one node again
     html = c.get("/").get_data(as_text=True)
@@ -1386,7 +1386,7 @@ def test_fusionsolar_parsing_and_recording(tmp_path):
     st_o = a.extensions["store"]                                         # the newest stored 5-minute reading wins
     st_o.save_huawei_day("2026-11-25", [(int(now + 900), 55.0, -1200.0, 2.0)], complete=False)
     html = c.get("/").get_data(as_text=True)
-    assert nodes(html) == {"Solar": "0 W", "Battery": "900 W", "Grid": "4.0 kW"} and "7 min ago" in html
+    assert nodes(html) == {"solar": "0 W", "battery": "900 W", "grid": "4.0 kW"} and "7 min ago" in html
 
     # the split itself: solar from FusionSolar (night noise ignored), the battery takes the rest, live
     import flow

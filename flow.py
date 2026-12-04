@@ -172,10 +172,11 @@ def _zappi_caption(rec):
     return [x for x in lines if x]
 
 
-# Layout in a 380 x 430 viewBox: sources across the top, the hub in the middle, loads across the bottom.
-# Above each top node: its label, power, then up to two status lines; below each bottom node the same, reversed.
-TOP_Y, BOTTOM_Y, HEIGHT = 115, 353, 465
-CENTRE, HUB_R, NODE_R = (190, 240), 42, 32
+# Layout in a 380 x 440 viewBox: sources across the top, the hub in the middle, loads across the bottom.
+# Above each top node: its power, then up to two status lines; below each bottom node the same. No text labels:
+# the icons say what each node is (the labels stay in the SVG's <title> for screen readers).
+TOP_Y, BOTTOM_Y, HEIGHT = 100, 338, 440
+CENTRE, HUB_R, NODE_R = (190, 225), 42, 32
 SOC_R = 37             # the battery's state-of-charge gauge, just outside its node
 GAUGE_START, GAUGE_SWEEP = 135, 270     # degrees, clockwise from east: 0% at bottom-left, 100% at bottom-right
 

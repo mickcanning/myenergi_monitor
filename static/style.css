@@ -112,6 +112,8 @@ button.secondary { background:var(--card); color:var(--ink); border:1px solid va
 .flow { margin:0 auto; max-width:480px; }
 .flow svg { width:100%; height:auto; display:block; overflow:visible; }
 .flow figcaption { text-align:center; font-size:.8em; margin-top:.3rem; }
+.flow-help summary { cursor:pointer; color:var(--ink2); }
+.flow-help[open] summary { margin-bottom:.2rem; }
 .flow { --solar:#1baf7a; --grid:#c2410c; --load:#2a78d6; --soc:#2f3fb8; }
 :root[data-theme="dark"] .flow { --solar:#199e70; --grid:#f29a55; --load:#3987e5; --soc:#8f9cf7; }
 .flow .link { stroke:var(--line); stroke-width:3; stroke-linecap:round; }
@@ -129,7 +131,8 @@ button.secondary { background:var(--card); color:var(--ink); border:1px solid va
 .flow .hub-ring { fill:var(--card); stroke:var(--solar); stroke-width:3; }
 .flow text { fill:var(--ink); font-family:inherit; }
 .flow .hub-pct { font-size:20px; font-weight:700; font-variant-numeric:tabular-nums; }
-.flow .hub-sub, .flow .node-cap { font-size:10.5px; fill:var(--ink2); }
+.flow .hub-sub { font-size:10.5px; fill:var(--ink2); }
+.flow .node-cap { font-size:12.5px; fill:var(--ink2); }
 .flow .node-value { font-size:17px; font-weight:650; font-variant-numeric:tabular-nums; }
 .flow .node.idle .node-value { fill:var(--ink2); font-weight:500; }
 .flow .node-label { font-size:12px; font-weight:600; }
