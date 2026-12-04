@@ -141,7 +141,7 @@ SSL certificate with Force SSL, attach an Access List that only allows your LAN,
 
 ## Desktop widget (macOS)
 
-`widgets/myenergi.widget` is an [Übersicht](https://tracesof.net/uebersicht/) widget that shows the Overview on your desktop: self-powered %, each source and load with its power and status, the battery's charge, and a warning when readings stop updating. It refreshes every 15 seconds. It reads `/api/overview`, which returns the same numbers as JSON.
+`widgets/myenergi.widget` is an [Übersicht](https://tracesof.net/uebersicht/) widget that shows the Overview on your desktop: self-powered %, each source and load with its power and status, the battery's charge, and a warning when readings stop updating. It refreshes every 15 seconds. It reads `/api/overview`, which returns the same numbers as JSON. Step-by-step setup, including troubleshooting: [widgets/README.md](widgets/README.md).
 
 1. Install Übersicht.
 2. If the app has `APP_PASSWORD` set, give it a widget key: add `WIDGET_TOKEN=<key>` to `.env` and restart the app. Make a key with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`. The key only opens `/api/overview`, which is read-only.
