@@ -268,6 +268,7 @@ def build(status, show_tank_temp=False, tank=None, rooms=None, battery=None):
     def add(key, pos, label, w, caption, outward, cls, top, **extra):
         link = _link(pos, w, outward, cls, extra.pop("edge", NODE_R + 4))
         nodes.append({"key": key, "x": pos[0], "y": pos[1], "label": label, "value": fmt_power(w),
+                      "watts": None if w is None else round(w),
                       "caption": caption, "icon": ICONS[extra.pop("icon", key)], "link": link, "active": link["active"],
                       "cls": link["cls"], "top": top, **extra})
 

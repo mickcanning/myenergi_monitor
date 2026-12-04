@@ -89,6 +89,7 @@ def create_app(test_config=None):
         GRID_HARVI_SNO=os.environ.get("GRID_HARVI_SNO"),
         HARVI_NAMES=parse_names(os.environ.get("HARVI_NAMES")),
         REFRESH_SECONDS=int(os.environ.get("REFRESH_SECONDS", "15")),
+        WIDGET_TOKEN=os.environ.get("WIDGET_TOKEN", ""),     # optional key for /api/overview (desktop widget)
         MAX_CONTENT_LENGTH=25 * 1024 * 1024,
         UPLOAD_DIR=os.path.join(app.instance_path, "uploads"),
         DB_PATH=os.path.join(app.instance_path, "readings.db"),
@@ -402,6 +403,22 @@ def create_app(test_config=None):
             return render_template("_devices.html", devices=live_devices(), error=None)
         except MyEnergiError as e:
             return render_template("_devices.html", devices=[], error=str(e)), 502
+
+    @app.get("/api/overview")
+    def api_overview():
+        """The Overview's numbers for a desktop widget. With APP_PASSWORD set, it also accepts
+        `Authorization: Bearer <WIDGET_TOKEN>` in place of a signed-in session."""
+        now = time.time()
+        try:
+            ctx = overview_context()
+        except MyEnergiError as e:
+            return jsonify(error=str(e), fetched_at=now), 502
+        f = ctx["flow"]
+        nodes = [{"key": n["key"], "label": n["label"], "watts": n["watts"], "power": n["value"],
+                  "caption": n["caption"], "state": n["cls"], "soc": n.get("soc"), "icon": n["icon"]}
+                 for n in f["nodes"]]
+        return jsonify(nodes=nodes, self_pct=f["self_pct"], stale=ctx["stale"],
+                       reading_utc=ctx["reading_utc"], reading_age_s=ctx["reading_age"], fetched_at=now)
 
     @app.get("/api/status")
     def api_status():

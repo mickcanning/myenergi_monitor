@@ -139,6 +139,29 @@ Nginx Proxy Manager: add a Proxy Host (scheme `http`, forward to the Unraid IP a
 SSL certificate with Force SSL, attach an Access List that only allows your LAN, and under Advanced add
 `client_max_body_size 25m;`.
 
+## Desktop widget (macOS)
+
+`widgets/myenergi.widget` is an [Übersicht](https://tracesof.net/uebersicht/) widget that shows the Overview on your desktop: self-powered %, each source and load with its power and status, the battery's charge, and a warning when readings stop updating. It refreshes every 15 seconds. It reads `/api/overview`, which returns the same numbers as JSON.
+
+1. Install Übersicht.
+2. If the app has `APP_PASSWORD` set, give it a widget key: add `WIDGET_TOKEN=<key>` to `.env` and restart the app. Make a key with `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`. The key only opens `/api/overview`, which is read-only.
+3. Tell the widget where the app is, in a file of its own so the key isn't in the widget:
+
+   ```sh
+   mkdir -p ~/.config/myenergi-widget
+   printf 'URL=http://192.168.1.50:5001\nTOKEN=<key>\n' > ~/.config/myenergi-widget/config
+   chmod 600 ~/.config/myenergi-widget/config
+   ```
+
+   Leave `TOKEN` empty if the app has no password.
+4. Link the widget into Übersicht, so `git pull` keeps it up to date:
+
+   ```sh
+   ln -s "$PWD/widgets/myenergi.widget" "$HOME/Library/Application Support/Übersicht/widgets/"
+   ```
+
+It sits in the top-right corner; change `top`/`right` in `className` at the end of `index.jsx` to move it. When something's wrong, the widget says what: no config, can't reach the app, or the key wasn't accepted.
+
 ## Record a log elsewhere (optional)
 
 The app records on its own while it runs, so this is only for logging from another machine.
@@ -167,6 +190,7 @@ caffeinate -is python monitor.py --interval 15 --stale 300 --csv overnight.csv  
 | `HARVI_NAMES` | Friendly names, `serial=name,serial=name` |
 | `GRID_HARVI_SNO` | Default grid Harvi in reports (otherwise a name containing "grid", otherwise the first) |
 | `APP_PASSWORD` | If set, the app asks for this password (sessions last 30 days; changing it signs everyone out) |
+| `WIDGET_TOKEN` | Optional key for `/api/overview`, sent as `Authorization: Bearer <key>`, so a desktop widget can read the Overview without signing in (see [Desktop widget](#desktop-widget-macos)) |
 | `BEHIND_PROXY` | `1` when served through a reverse proxy such as nginx (trusts its `X-Forwarded-*` headers) |
 | `RECORD`, `POLL_SECONDS`, `RETENTION_DAYS` | Background recording on/off (default on), poll interval (default 15 s) and how many days of raw readings to keep (default 180; everything else is kept indefinitely) |
 | `HISTORY_FROM` | How far back to backfill the hub's minute-by-minute history: a date (`2026-03-24`, e.g. when the car charger was installed) or a number of days (default 365) |

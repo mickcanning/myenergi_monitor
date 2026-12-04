@@ -77,6 +77,14 @@ def init_auth(app):
     def signed_in():
         return hmac.compare_digest(str(session.get("pw", "")), fingerprint)
 
+    widget_token = app.config.get("WIDGET_TOKEN", "")
+
+    def widget_key_ok():
+        """The desktop widget's key, accepted only by the read-only /api/overview."""
+        given = request.headers.get("Authorization", "")
+        return bool(widget_token) and request.endpoint == "api_overview" and \
+            hmac.compare_digest(given.encode(), f"Bearer {widget_token}".encode())
+
     def recent_failures(addr, now):
         with lock:
             times = [t for t in failures.get(addr, []) if now - t < FAILURE_WINDOW_S]
@@ -85,7 +93,7 @@ def init_auth(app):
 
     @app.before_request
     def require_login():
-        if request.endpoint in OPEN_ENDPOINTS or signed_in():
+        if request.endpoint in OPEN_ENDPOINTS or signed_in() or widget_key_ok():
             return None
         # Background calls (live refresh, API, form posts) get a plain 401; the page reloads into the login form.
         wants_page = request.method == "GET" and request.headers.get("X-Requested-With") != "fetch" \

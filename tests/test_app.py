@@ -256,6 +256,24 @@ def make_locked_app(tmp_path, password="s3cret pass", **extra):
     return a
 
 
+def test_api_overview(tmp_path):
+    data = make_app(tmp_path).test_client().get("/api/overview").get_json()
+    by = {n["key"]: n for n in data["nodes"]}
+    assert by["grid"]["watts"] == 4000 and by["grid"]["power"] == "4.0 kW" and by["grid"]["caption"] == ["Importing"]
+    assert by["grid"]["label"] == "Grid" and "<" in by["grid"]["icon"] and data["stale"] is True
+    assert {"self_pct", "reading_utc", "reading_age_s", "fetched_at"} <= data.keys()
+    # with a password set, the widget key opens /api/overview (only); a wrong or missing key gets 401
+    c = make_locked_app(tmp_path, WIDGET_TOKEN="w1dget-key").test_client()
+    assert c.get("/api/overview").status_code == 401
+    assert c.get("/api/overview", headers={"Authorization": "Bearer nope"}).status_code == 401
+    ok = {"Authorization": "Bearer w1dget-key"}
+    assert c.get("/api/overview", headers=ok).status_code == 200
+    assert c.get("/api/status", headers=ok).status_code == 401 and c.get("/", headers=ok).status_code == 302
+    # no key configured: a blank bearer doesn't open it
+    c2 = make_locked_app(tmp_path).test_client()
+    assert c2.get("/api/overview", headers={"Authorization": "Bearer "}).status_code == 401
+
+
 def test_login(tmp_path):
     a = make_locked_app(tmp_path)
     c = a.test_client()
@@ -1424,7 +1442,7 @@ if __name__ == "__main__":
     import tempfile
     for fn in (test_dashboard_and_api, test_upload_and_report, test_current_report_persists,
                test_ct_choice, test_ct_chart_builds_up, test_upload_rejects_bad_files, test_behind_proxy,
-               test_login, test_login_secure_cookie_and_throttle, test_recorder_and_store,
+               test_api_overview, test_login, test_login_secure_cookie_and_throttle, test_recorder_and_store,
                test_stored_report, test_stored_report_long_range_and_empty, test_live_chart_from_recorded_data,
                test_stored_report_with_recording_gap, test_overview_page, test_energy_buckets_and_totals,
                test_flow_recording_and_backfill, test_energy_page, test_estimate_combines_measured_and_sampled,
